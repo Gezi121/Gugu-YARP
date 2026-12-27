@@ -23,9 +23,11 @@
 - `/mnt/vendor/persist/sensors/`、`factory/vibcali_*`（传感器与双 X 轴马达校准）
 
 **Gugu-YARP 自救机制**：
-1. 写入前**自动执行本机完整备份**（`devinfo.img` + `persist_sn.bin` + 完整 `persist.img` + `manifest.txt` SHA-256 校验清单，保存至 `/sdcard/Gugu-YARP/sn_backup/`）。
-2. 对 `devinfo` 仅精准修补 SN/PSN/SKU 区域，**100% 保留 `0x0000..0x0dab`（BL 锁标志与 ABL 校验头不动）**；若 `devinfo` 已被全盘清零，则自动重建合法的 TB322FC 4096 B 结构。
-3. 对 `/mnt/vendor/persist` **仅原地更新 128 字节的 `.sn.bin`**（并保持 `0664`、`1000:1000`），本机 SPU / Wi-Fi / 传感器校准数据毫发无损！
+1. 点击 **「一键自救写入本机」** 时先弹出带 **红感叹号警示 + 3 秒倒计时** 的高危确认弹窗，防止误触；
+2. 写入前**自动执行双路径本机完整备份**（`devinfo.img` + `persist_sn.bin` + 完整 `persist.img` + `manifest.txt` SHA-256 校验清单，同时保存至 `/sdcard/Gugu-YARP/sn_backup/` 与 **`/sdcard/Download/Y700_SN_Backup/`**）；
+3. 对 `devinfo` 仅精准修补 SN/PSN/SKU 区域，**100% 保留 `0x0000..0x0dab`（BL 锁标志与 ABL 校验头不动）**；若 `devinfo` 已被全盘清零，则自动重建合法的 TB322FC 4096 B 结构；
+4. 对 `/mnt/vendor/persist` **仅原地更新 128 字节的 `.sn.bin`**（并保持 `0664`、`1000:1000`），本机 SPU / Wi-Fi / 传感器校准数据毫发无损！
+5. **重要必做**：序列号（SN）发生变动后，重启进入系统前**必须执行双清（清除 Cache + 格式化 Data）**，否则可能导致系统密钥或激活状态异常。
 
 ## 3. 支持的功能与命令
 
@@ -48,5 +50,5 @@ gugu_sn restore /sdcard/Gugu-YARP/sn_backup/<目录>
 
 # 生成或自救序列号（指定版本 + 随机/自定义 HA 后 6 位）
 gugu_sn generate --edition normal --sn random
-gugu_sn generate --edition unicorn --sn 2EAKV9 --apply-device
+gugu_sn generate --edition unicorn --sn 2DEMO8 --apply-device
 ```

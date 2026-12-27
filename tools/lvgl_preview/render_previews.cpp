@@ -404,9 +404,10 @@ int main(int argc, char** argv) {
     dopts.metrics = &gui2_core::ui;
     dopts.title = "高危操作确认：一键自救写入本机";
     dopts.body =
-        "即将把新序列号写入本机 devinfo 与 persist/.sn.bin 分区，请确认目标版本与 SN 无误。";
+        "即将把新序列号写入本机 devinfo 与 persist/.sn.bin 分区，请核对目标版本与 SN。\n"
+        "注意：序列号变动后必须双清（清除 Cache + 格式化 Data）！";
     dopts.backup_note =
-        "安全保障：写入前将默认自动备份当前原机序列号至 /sdcard/Download/Y700_SN_Backup/";
+        "安全保障：写入前默认自动备份当前原机序列号至 /sdcard/Download/Y700_SN_Backup/（写入完成后请务必双清）";
     dopts.cancel_text = "取消";
     dopts.confirm_text = "确定写入";
     dopts.countdown_seconds = 3;

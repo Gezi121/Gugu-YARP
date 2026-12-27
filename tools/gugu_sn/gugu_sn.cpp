@@ -804,7 +804,8 @@ OperationResult generate_and_rescue(const GenerateRequest& req) {
     res.ok = true;
     res.output_path = req.devinfo_path;
     res.message = "已自救写入序列号 -> " + target_gsn + "（" + edition_name(req.edition) +
-                  "）" + (dl_bak_path.empty() ? "" : (" · 原机已自动备份至 " + dl_bak_path));
+                  "）· 重要：序列号已变动，请务必执行双清后再重启进系统！" +
+                  (dl_bak_path.empty() ? "" : ("（原机已自动备份至 " + dl_bak_path + "）"));
     return res;
   }
 

@@ -305,6 +305,27 @@ gugu_sn_page_view build_gugu_sn_page(const gugu_sn_page_options& options) {
     view.custom_input = ta;
   }
 
+  // Mandatory dual-wipe warning after SN modification
+  {
+    lv_obj_t* wcard = lv_obj_create(body);
+    lv_obj_set_width(wcard, metrics.content_width);
+    lv_obj_set_height(wcard, LV_SIZE_CONTENT);
+    gui2_core::set_surface_style(wcard, metrics.danger_surface);
+    lv_obj_set_style_radius(wcard, gui2_core::ui_px(26), LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(wcard, gui2_core::ui_px(26), LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(wcard, gui2_core::ui_px(18), LV_PART_MAIN);
+    gui2_core::disable_scrolling(wcard);
+    lv_obj_t* wl = lv_label_create(wcard);
+    lv_label_set_text(
+        wl,
+        "重要提示：序列号 (SN) 发生变动后必须执行双清（清除 Cache + 格式化 Data），"
+        "否则可能导致系统异常或无法正常进入桌面。");
+    lv_label_set_long_mode(wl, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(wl, std::max(1, metrics.content_width - gui2_core::ui_px(52)));
+    lv_obj_set_style_text_color(wl, metrics.danger, LV_PART_MAIN);
+    lv_obj_set_style_text_font(wl, bold_or_text(metrics), LV_PART_MAIN);
+  }
+
   lv_obj_t* arow = lv_obj_create(body);
   lv_obj_set_size(arow, metrics.content_width, LV_SIZE_CONTENT);
   gui2_core::set_surface_style(arow, metrics.background, LV_OPA_TRANSP);
