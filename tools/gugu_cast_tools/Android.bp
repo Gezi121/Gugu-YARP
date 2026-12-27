@@ -1,0 +1,40 @@
+cc_binary {
+    name: "gugu_scrcpy_app_process",
+    stem: "app_process",
+    symlinks: ["app_process64"],
+    recovery: true,
+    srcs: ["scrcpy_app_process.cpp"],
+    cppflags: [
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Wno-error",
+    ],
+}
+
+cc_binary {
+    name: "gugu_screencap",
+    stem: "screencap",
+    recovery: true,
+    srcs: ["screencap.cpp"],
+    shared_libs: ["libz"],
+    cppflags: [
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Wno-error",
+    ],
+}
+
+cc_binary {
+    name: "gugu_input",
+    stem: "input",
+    recovery: true,
+    srcs: ["input.cpp"],
+    cppflags: [
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Wno-error",
+    ],
+}

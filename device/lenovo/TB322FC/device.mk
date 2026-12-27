@@ -39,12 +39,15 @@ PRODUCT_ENABLE_UFFD_GC                          := true
 # Soong namespaces
 PRODUCT_SOONG_NAMESPACES += $(DEVICE_PATH)
 
-# Gugu-YARP Recovery Wi-Fi & Native Tools (AVB Guard, GitHub Patcher, Y700 SN Rescue, 9008 Converter)
+# Gugu-YARP Recovery Wi-Fi & Native Tools (AVB Guard, GitHub Patcher, Y700 SN Rescue, 9008 Converter, Universal ADB Cast)
 PRODUCT_PACKAGES += \
     gugu_avb \
     gugu_patcher \
     gugu_sn \
     gugu_edl \
+    gugu_scrcpy_app_process \
+    gugu_screencap \
+    gugu_input \
     wpa_supplicant \
     wpa_cli \
     dhcpcd

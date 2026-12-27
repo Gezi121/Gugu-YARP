@@ -37,7 +37,10 @@
   - 严格禁止开机或进页自动读取（避免触发 MM8013 `0xF2` Unseal/Seal）；页面醒目展示原厂 ADSP 固件底层潜在风险提示与插电提醒；
   - 手动点击读取后，一次性展示估算健康度 (SOH)、满电/设计容量、循环次数、温度、电压/电流，并按联想原厂 ADSP (`0x6004c790`) + ZUXOS 规则（日期合法性、双电芯跨度 `≤365/366` 天、厂商一致性 `STATE=2`、双电芯电压 `≥3000mV`）逐项核对并判定是否触发原厂熔断，成功后单次开机内存缓存（300ms 串行间隔 + 30s 失败冷却）。
 - **开发者与救砖增强工具**：
-  - **默认启用 USB ADB 投屏与远程操控（`GuguCast` + [tools/gugu_cast_pc.py](tools/gugu_cast_pc.py)）**：Recovery 启动后自动在仅本机回环 `127.0.0.1:27183` 开启零依赖实时投屏与远控触控服务（无连接时零 CPU 开销），电脑插线运行 `python tools/gugu_cast_pc.py` 即可通过 `adb forward` 实时查看 Recovery 画面并用鼠标点击/滑动远程操控，方便远程协助刷机与调试；
+  - **默认启用全生态通用 USB ADB 投屏与远程操控（4 合 1 协议栈）**：
+    - **原生兼容 `scrcpy` v1.x / v2.x / v3.x 协议（实测适配 `紫罗兰工具箱 3.7`、`LenovoPadTools`、官方 `scrcpy`、`QtScrcpy`、`搞机助手`、`Escrcpy`）**：内置原生 C++17 ARM64 `/system/bin/app_process` 协议垫片 + 纯 C++ 无外置依赖 **H.264 Baseline `I_PCM`** 编码器（BT.601 标准色域无损画面），自动创建 `/data/local/tmp`、优雅关闭音频流（`0x00000000`）并完整映射触控/滚轮/按键，**无需 Java/ART/SurfaceFlinger，第三方工具箱直接点击投屏即可用**；
+    - **补齐标准 Android `screencap` / `input` / `wm`**：支持 `adb exec-out screencap -p`（真实 PNG）与 AOSP Raw 截屏、`input tap/swipe/motionevent/keyevent`、`wm size/density`，全面兼容任意基于 ADB 截屏反控的工具箱；
+    - **内置标准 RFC 6143 VNC (`127.0.0.1:5900`) & 零依赖 `GuguCast` (`127.0.0.1:27183`)**：支持 RealVNC / TigerVNC / TightVNC / noVNC（`adb forward tcp:5900 tcp:5900`）及仓库自带 [tools/gugu_cast_pc.py](tools/gugu_cast_pc.py)（无连接零 CPU 占用）。
   - **开发者崩溃与系统日志抓取（`gugu_grab_logs.sh`）**：开机自动抢救易失性 `/sys/fs/pstore/*` (`ramoops` 死机/Panic 现场日志)，高级页一键打包 `pstore`、`last_kmsg`、`dmesg`、`logcat`、`fox_spu.log`、`tombstones`、`dropbox`、`AVB/ARB` 诊断报告至 `/sdcard/Gugu-YARP/logs/GuguLog_*.tar.gz`；
   - **Root 模块救砖管理（`/data/adb/modules`）**：一键禁用异常模块摆脱卡米重启；下拉快捷面板集成 Wi-Fi / 截屏 / 熄屏 / WebM 录屏。
 
@@ -61,16 +64,18 @@
 
 ---
 
-## 默认启用 USB ADB 实时投屏与远程操控（`GuguCast`）
+## 默认启用全生态通用 USB ADB 投屏与远程操控
 
-**Gugu-YARP** 在 `libgui2` 底层原生内置了零依赖实时投屏与远控触控服务 **`GuguCast`**（默认开启、仅绑定本机回环 `127.0.0.1:27183`，无连接时零 CPU 开销，支持电脑端鼠标直接点击/拖动与按键远控，极大方便碎屏救砖与远程协助刷机）：
+**Gugu-YARP** 在 Recovery 底层完整构建了 **4 合 1 通用 ADB 投屏兼容栈**（默认开机就绪、全部仅绑定本机回环/抽象套接字、无连接零 CPU 占用），不仅自带零依赖客户端，更让 **`紫罗兰工具箱 3.7`、`LenovoPadTools`、官方 `scrcpy`、`QtScrcpy`、`搞机助手`、`秋之盒` 及标准 VNC 客户端** 直接在 Recovery 模式下开箱即用：
 
-![GuguCast USB ADB Screen Mirroring & Remote Control](screenshots/13_adb_cast_showcase.png)
+![GuguCast Universal USB ADB Screen Mirroring & Remote Control](screenshots/13_adb_cast_showcase.png)
 
-```bash
-# 平板进入 Gugu-YARP 并连接 USB 数据线后，在电脑端一键启动（仅需标准库 Python，零依赖）：
-python tools/gugu_cast_pc.py
-```
+| 投屏方式 | 适用电脑端软件 | 使用方法 |
+| :--- | :--- | :--- |
+| **原生 `scrcpy` v1/v2/v3 协议** (`/system/bin/app_process` + 纯 C++ H.264 `I_PCM`) | **紫罗兰工具箱 3.7**、**LenovoPadTools**、官方 **`scrcpy`**、**QtScrcpy**、**搞机助手**、**Escrcpy** | 插上 USB 数据线，在工具箱直接点击「投屏」或运行 `scrcpy` |
+| **标准 VNC (RFB 3.8)** (`127.0.0.1:5900`) | RealVNC / TigerVNC / TightVNC / noVNC | `adb forward tcp:5900 tcp:5900` 后连接 `127.0.0.1:5900` |
+| **标准 Android ADB 工具链** (`screencap` + `input` + `wm`) | 各类 ADB 截屏反控助手 / 自动化脚本 | `adb exec-out screencap -p > rec.png` / `adb shell input tap x y` / `adb shell wm size` |
+| **原生 `GuguCast`** (`127.0.0.1:27183`) | 仓库自带零依赖单脚本客户端（Win/macOS/Linux） | `python tools/gugu_cast_pc.py` |
 
 ---
 
@@ -80,9 +85,11 @@ python tools/gugu_cast_pc.py
 Gugu-YARP/
 ├── tools/
 │   ├── gugu_avb/          # 原生 C++17 AVB 2.0 校验、链式/非链式签名、A17/358 迁移与实验性 ARB 检测
+│   ├── gugu_cast_tools/   # 原生 C++17 通用 ADB 投屏工具链（scrcpy app_process + H.264 I_PCM / screencap / input）
 │   ├── gugu_edl/          # 原生 C++17 高通 9008 XML 解析、流式 Sparse 解码、ZIP64 转换与直刷引擎
 │   ├── gugu_patcher/      # 原生 C++17 HTTPS + RFC 1035 UDP DNS + GitHub KSU/SukiSU/BakaSU/AK3/APatch 修补器
 │   ├── gugu_sn/           # 原生 C++17 Y700 四代 devinfo + persist/.sn.bin 检测、SHA-256 备份与原地自救
+│   ├── gugu_cast_pc.py    # 电脑端零依赖 USB ADB 实时投屏与远程操控客户端
 │   └── lvgl_preview/      # 主机端真实 LVGL 9.6.0 无头 PNG 视觉验收渲染器
 ├── recovery/
 │   ├── gui2_additions/    # 5 大原生功能页 + gugu_services 后端 + 双字重 HarmonyOS Sans SC + 矢量 SVG

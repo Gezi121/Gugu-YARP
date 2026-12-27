@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,15 +28,24 @@ namespace gui2_backend {
 namespace {
 
 constexpr uint16_t kCastPort = 27183;
+constexpr uint16_t kVncPort = 5900;
 constexpr int kMaxStreamShortSide = 480;
+constexpr int kMaxVncShortSide = 480;
+constexpr int kMaxActiveClients = 16;
 
 struct CastState {
   std::atomic<bool> running{false};
-  std::atomic<bool> has_client{false};
-  int listen_fd = -1;
-  std::thread server_thread;
+  std::atomic<int> stream_clients{0};
+  std::atomic<int> active_handlers{0};
+  std::atomic<bool> want_full_snap{false};
+
+  int cast_listen_fd = -1;
+  int vnc_listen_fd = -1;
+  std::thread cast_server_thread;
+  std::thread vnc_server_thread;
 
   std::mutex fb_mu;
+  std::condition_variable snap_cv;
   int fb_w = 0;
   int fb_h = 0;
   int out_w = 0;
@@ -43,6 +53,14 @@ struct CastState {
   int scale = 1;
   std::vector<uint8_t> rgb_downscaled;
   uint64_t frame_seq = 0;
+  uint64_t last_hash = 0;
+  std::chrono::steady_clock::time_point last_sample_tp{};
+
+  // Full-resolution BGRA snapshot (populated ONLY on demand when screencap/SUB_RGB requests it)
+  std::vector<uint8_t> snap_bgra;
+  int snap_w = 0;
+  int snap_h = 0;
+  uint64_t snap_seq = 0;
 };
 
 CastState g_cast;
@@ -51,7 +69,27 @@ bool send_all(int fd, const void* buf, size_t len) {
   const auto* p = static_cast<const uint8_t*>(buf);
   while (len > 0) {
     ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
-    if (n <= 0) return false;
+    if (n <= 0) {
+      if (n < 0 && errno == EINTR) continue;
+      return false;
+    }
+    p += n;
+    len -= static_cast<size_t>(n);
+  }
+  return true;
+}
+
+bool recv_all(int fd, void* buf, size_t len, int timeout_ms = 5000) {
+  auto* p = static_cast<uint8_t*>(buf);
+  while (len > 0) {
+    struct pollfd pfd { fd, POLLIN, 0 };
+    int r = poll(&pfd, 1, timeout_ms);
+    if (r <= 0) return false;
+    ssize_t n = recv(fd, p, len, 0);
+    if (n <= 0) {
+      if (n < 0 && errno == EINTR) continue;
+      return false;
+    }
     p += n;
     len -= static_cast<size_t>(n);
   }
@@ -63,6 +101,43 @@ void write_le32(uint8_t* dst, uint32_t v) {
   dst[1] = static_cast<uint8_t>((v >> 8) & 0xFF);
   dst[2] = static_cast<uint8_t>((v >> 16) & 0xFF);
   dst[3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+}
+
+void write_le64(uint8_t* dst, uint64_t v) {
+  for (int i = 0; i < 8; ++i) dst[i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFF);
+}
+
+void write_be16(uint8_t* dst, uint16_t v) {
+  dst[0] = static_cast<uint8_t>((v >> 8) & 0xFF);
+  dst[1] = static_cast<uint8_t>(v & 0xFF);
+}
+
+void write_be32(uint8_t* dst, uint32_t v) {
+  dst[0] = static_cast<uint8_t>((v >> 24) & 0xFF);
+  dst[1] = static_cast<uint8_t>((v >> 16) & 0xFF);
+  dst[2] = static_cast<uint8_t>((v >> 8) & 0xFF);
+  dst[3] = static_cast<uint8_t>(v & 0xFF);
+}
+
+uint16_t read_be16(const uint8_t* p) {
+  return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1]);
+}
+
+uint32_t read_be32(const uint8_t* p) {
+  return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
+         (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
+}
+
+uint64_t fast_frame_hash(const uint8_t* bgra, size_t bytes) {
+  uint64_t h = 14695981039346656037ULL;
+  // Sample 1 dword every 256 bytes (~90k reads for 23 MB -> <0.08 ms)
+  for (size_t i = 0; i + 4 <= bytes; i += 256) {
+    uint32_t v = 0;
+    std::memcpy(&v, bgra + i, 4);
+    h ^= v;
+    h *= 1099511628211ULL;
+  }
+  return h;
 }
 
 void handle_command_line(const std::string& line) {
@@ -80,15 +155,177 @@ void handle_command_line(const std::string& line) {
   }
 }
 
-void serve_client(int cfd) {
-  int one = 1;
-  setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+bool acquire_full_snapshot(std::vector<uint8_t>& out_bgra, int& out_w, int& out_h) {
+  uint64_t prev_snap_seq = 0;
+  {
+    std::lock_guard<std::mutex> lk(g_cast.fb_mu);
+    prev_snap_seq = g_cast.snap_seq;
+  }
+  g_cast.want_full_snap.store(true, std::memory_order_release);
+
+  std::unique_lock<std::mutex> lk(g_cast.fb_mu);
+  g_cast.snap_cv.wait_for(lk, std::chrono::milliseconds(350), [&]() {
+    return !g_cast.running.load() || g_cast.snap_seq != prev_snap_seq;
+  });
+  if (g_cast.snap_bgra.empty() || g_cast.snap_w <= 0 || g_cast.snap_h <= 0) {
+    return false;
+  }
+  out_bgra = g_cast.snap_bgra;
+  out_w = g_cast.snap_w;
+  out_h = g_cast.snap_h;
+  return true;
+}
+
+void serve_cmd_only(int cfd, std::string rx_buf) {
+  while (g_cast.running.load()) {
+    size_t nl;
+    while ((nl = rx_buf.find('\n')) != std::string::npos) {
+      std::string line = rx_buf.substr(0, nl);
+      rx_buf.erase(0, nl + 1);
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (line == "QUIT") return;
+      handle_command_line(line);
+    }
+    struct pollfd pfd { cfd, POLLIN, 0 };
+    int r = poll(&pfd, 1, 500);
+    if (r == 0) continue;
+    if (r < 0) break;
+    char tmp[512];
+    ssize_t n = recv(cfd, tmp, sizeof(tmp), 0);
+    if (n <= 0) break;
+    rx_buf.append(tmp, static_cast<size_t>(n));
+  }
+}
+
+void serve_snap(int cfd, bool raw_bgra) {
+  std::vector<uint8_t> bgra;
+  int w = 0, h = 0;
+  if (!acquire_full_snapshot(bgra, w, h)) return;
+
+  struct timeval tv { 5, 0 };
+  setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+  if (raw_bgra) {
+    uint8_t hdr[12];
+    std::memcpy(hdr, "GSNR", 4);
+    write_le32(hdr + 4, static_cast<uint32_t>(w));
+    write_le32(hdr + 8, static_cast<uint32_t>(h));
+    send_all(cfd, hdr, sizeof(hdr));
+    send_all(cfd, bgra.data(), bgra.size());
+    return;
+  }
+
+  // Convert BGRA -> RGBA and zlib-compress for compact SNAP
+  std::vector<uint8_t> rgba(bgra.size());
+  for (size_t i = 0; i + 4 <= bgra.size(); i += 4) {
+    rgba[i + 0] = bgra[i + 2];
+    rgba[i + 1] = bgra[i + 1];
+    rgba[i + 2] = bgra[i + 0];
+    rgba[i + 3] = 255;
+  }
+  uLongf bound = compressBound(static_cast<uLong>(rgba.size()));
+  std::vector<uint8_t> zbuf(bound);
+  uLongf zlen = bound;
+  if (compress2(zbuf.data(), &zlen, rgba.data(), static_cast<uLong>(rgba.size()), 1) != Z_OK) {
+    return;
+  }
+  uint8_t hdr[16];
+  std::memcpy(hdr, "GSNP", 4);
+  write_le32(hdr + 4, static_cast<uint32_t>(w));
+  write_le32(hdr + 8, static_cast<uint32_t>(h));
+  write_le32(hdr + 12, static_cast<uint32_t>(zlen));
+  if (send_all(cfd, hdr, sizeof(hdr))) {
+    send_all(cfd, zbuf.data(), zlen);
+  }
+}
+
+void serve_sub_rgb(int cfd, int req_w, int req_h) {
+  struct StreamGuard {
+    StreamGuard() { g_cast.stream_clients.fetch_add(1, std::memory_order_relaxed); }
+    ~StreamGuard() { g_cast.stream_clients.fetch_sub(1, std::memory_order_relaxed); }
+  } guard;
+
+  req_w = std::clamp(req_w, 64, 1904);
+  req_h = std::clamp(req_h, 64, 3040);
+
+  struct timeval tv { 3, 0 };
+  setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+  std::vector<uint8_t> scaled_rgb(static_cast<size_t>(req_w) * req_h * 3);
+  std::vector<uint8_t> src_rgb;
+  uint64_t last_sent_seq = 0;
+  int initial_burst = 0;
+  auto last_send_tp = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+
+  while (g_cast.running.load()) {
+    // Detect peer disconnect promptly
+    struct pollfd pfd { cfd, POLLIN, 0 };
+    if (poll(&pfd, 1, 20) > 0) {
+      char sink[64];
+      ssize_t n = recv(cfd, sink, sizeof(sink), MSG_DONTWAIT);
+      if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) break;
+    }
+
+    auto now = std::chrono::steady_clock::now();
+    auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_send_tp).count();
+    if (elapsed_ms < 33) continue;
+
+    int sw = 0, sh = 0, fw = 0, fh = 0;
+    uint64_t seq = 0;
+    {
+      std::lock_guard<std::mutex> lk(g_cast.fb_mu);
+      seq = g_cast.frame_seq;
+      bool want_send = (seq > 0) &&
+                       (seq != last_sent_seq || initial_burst < 2 || elapsed_ms >= 500);
+      if (want_send && !g_cast.rgb_downscaled.empty()) {
+        sw = g_cast.out_w;
+        sh = g_cast.out_h;
+        fw = g_cast.fb_w;
+        fh = g_cast.fb_h;
+        src_rgb = g_cast.rgb_downscaled;
+      }
+    }
+    if (sw <= 0 || sh <= 0 || src_rgb.empty()) continue;
+
+    // Nearest-neighbor resample from rgb_downscaled (sw x sh) to requested (req_w x req_h)
+    for (int y = 0; y < req_h; ++y) {
+      int sy = static_cast<int>((static_cast<int64_t>(y) * sh) / req_h);
+      const uint8_t* srow = src_rgb.data() + static_cast<size_t>(sy) * sw * 3;
+      uint8_t* drow = scaled_rgb.data() + static_cast<size_t>(y) * req_w * 3;
+      for (int x = 0; x < req_w; ++x) {
+        int sx = static_cast<int>((static_cast<int64_t>(x) * sw) / req_w);
+        drow[x * 3 + 0] = srow[sx * 3 + 0];
+        drow[x * 3 + 1] = srow[sx * 3 + 1];
+        drow[x * 3 + 2] = srow[sx * 3 + 2];
+      }
+    }
+
+    uint8_t hdr[28];
+    std::memcpy(hdr, "GRGB", 4);
+    write_le32(hdr + 4, static_cast<uint32_t>(fw));
+    write_le32(hdr + 8, static_cast<uint32_t>(fh));
+    write_le32(hdr + 12, static_cast<uint32_t>(req_w));
+    write_le32(hdr + 16, static_cast<uint32_t>(req_h));
+    write_le64(hdr + 20, seq);
+    if (!send_all(cfd, hdr, sizeof(hdr)) || !send_all(cfd, scaled_rgb.data(), scaled_rgb.size())) {
+      break;
+    }
+    last_sent_seq = seq;
+    last_send_tp = now;
+    if (initial_burst < 2) ++initial_burst;
+  }
+}
+
+void serve_gugucast_stream(int cfd, std::string initial_rx) {
+  struct StreamGuard {
+    StreamGuard() { g_cast.stream_clients.fetch_add(1, std::memory_order_relaxed); }
+    ~StreamGuard() { g_cast.stream_clients.fetch_sub(1, std::memory_order_relaxed); }
+  } guard;
+
   int flags = fcntl(cfd, F_GETFL, 0);
   if (flags >= 0) fcntl(cfd, F_SETFL, flags | O_NONBLOCK);
 
-  g_cast.has_client.store(true);
-
-  std::string rx_buf;
+  std::string rx_buf = std::move(initial_rx);
   uint64_t last_sent_seq = 0;
   auto last_send_tp = std::chrono::steady_clock::now() - std::chrono::seconds(1);
   std::vector<uint8_t> rgb_copy;
@@ -101,22 +338,22 @@ void serve_client(int cfd) {
       ssize_t n = recv(cfd, tmp, sizeof(tmp), 0);
       if (n > 0) {
         rx_buf.append(tmp, static_cast<size_t>(n));
-        size_t nl;
-        while ((nl = rx_buf.find('\n')) != std::string::npos) {
-          std::string line = rx_buf.substr(0, nl);
-          rx_buf.erase(0, nl + 1);
-          if (!line.empty() && line.back() == '\r') line.pop_back();
-          handle_command_line(line);
-        }
       } else if (n == 0) {
-        goto done;
+        return;
       } else {
         if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-        goto done;
+        return;
       }
     }
+    size_t nl;
+    while ((nl = rx_buf.find('\n')) != std::string::npos) {
+      std::string line = rx_buf.substr(0, nl);
+      rx_buf.erase(0, nl + 1);
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      handle_command_line(line);
+    }
 
-    // 2. Stream frame when updated (or periodic keepalive every 400 ms) at <= 20 FPS
+    // 2. Stream frame when updated (or periodic keepalive every 450 ms) at <= 20 FPS
     auto now = std::chrono::steady_clock::now();
     auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_send_tp).count();
     if (elapsed_ms >= 50) {
@@ -139,7 +376,6 @@ void serve_client(int cfd) {
         uLongf zlen = bound;
         if (compress2(zbuf.data(), &zlen, rgb_copy.data(), static_cast<uLong>(rgb_copy.size()),
                       1 /*Z_BEST_SPEED*/) == Z_OK) {
-          // 24-byte header: "GCST" + fb_w + fb_h + out_w + out_h + zlen (all LE32)
           uint8_t hdr[24];
           std::memcpy(hdr, "GCST", 4);
           write_le32(hdr + 4, static_cast<uint32_t>(fb_w));
@@ -148,13 +384,12 @@ void serve_client(int cfd) {
           write_le32(hdr + 16, static_cast<uint32_t>(out_h));
           write_le32(hdr + 20, static_cast<uint32_t>(zlen));
 
-          // Temporarily switch to blocking send with timeout so partial frames never tear
           if (flags >= 0) fcntl(cfd, F_SETFL, flags & ~O_NONBLOCK);
           struct timeval tv { 2, 0 };
           setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
           bool ok = send_all(cfd, hdr, sizeof(hdr)) && send_all(cfd, zbuf.data(), zlen);
           if (flags >= 0) fcntl(cfd, F_SETFL, flags | O_NONBLOCK);
-          if (!ok) goto done;
+          if (!ok) return;
 
           last_sent_seq = seq;
           last_send_tp = now;
@@ -165,39 +400,393 @@ void serve_client(int cfd) {
     struct pollfd pfd { cfd, POLLIN, 0 };
     poll(&pfd, 1, 16);
   }
+}
 
-done:
-  g_cast.has_client.store(false);
+void serve_cast_client(int cfd) {
+  struct HandlerGuard {
+    HandlerGuard() { g_cast.active_handlers.fetch_add(1, std::memory_order_relaxed); }
+    ~HandlerGuard() { g_cast.active_handlers.fetch_sub(1, std::memory_order_relaxed); }
+  } hguard;
+
+  int one = 1;
+  setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+
+  // Briefly check if client immediately sends a protocol preface (SNAP / SNAP_RAW / CMD / SUB_RGB / INFO)
+  std::string rx;
+  struct pollfd pfd { cfd, POLLIN, 0 };
+  if (poll(&pfd, 1, 60) > 0) {
+    char buf[256];
+    ssize_t n = recv(cfd, buf, sizeof(buf), MSG_DONTWAIT);
+    if (n > 0) {
+      rx.append(buf, static_cast<size_t>(n));
+    } else if (n == 0) {
+      close(cfd);
+      return;
+    }
+  }
+
+  size_t nl = rx.find('\n');
+  if (nl != std::string::npos) {
+    std::string first = rx.substr(0, nl);
+    if (!first.empty() && first.back() == '\r') first.pop_back();
+    std::string rest = rx.substr(nl + 1);
+
+    if (first == "SNAP") {
+      serve_snap(cfd, false);
+      close(cfd);
+      return;
+    }
+    if (first == "SNAP_RAW") {
+      serve_snap(cfd, true);
+      close(cfd);
+      return;
+    }
+    if (first == "CMD") {
+      serve_cmd_only(cfd, std::move(rest));
+      close(cfd);
+      return;
+    }
+    if (first == "INFO") {
+      int fw = 0, fh = 0;
+      {
+        std::lock_guard<std::mutex> lk(g_cast.fb_mu);
+        fw = g_cast.fb_w;
+        fh = g_cast.fb_h;
+      }
+      char info[96];
+      int len = std::snprintf(info, sizeof(info), "GUGU %d %d\n", fw, fh);
+      if (len > 0) send_all(cfd, info, static_cast<size_t>(len));
+      close(cfd);
+      return;
+    }
+    int rw = 0, rh = 0;
+    if (std::sscanf(first.c_str(), "SUB_RGB %d %d", &rw, &rh) == 2) {
+      serve_sub_rgb(cfd, rw, rh);
+      close(cfd);
+      return;
+    }
+  }
+
+  // Default: standard GuguCast interactive streaming client (tools/gugu_cast_pc.py)
+  serve_gugucast_stream(cfd, std::move(rx));
   close(cfd);
 }
 
-void server_loop() {
+// ---------------------------------------------------------------------------
+// Standard RFC 6143 VNC (RFB 3.8) loopback server on 127.0.0.1:5900
+// Compatible with RealVNC / TightVNC / TigerVNC / UltraVNC / noVNC via:
+//   adb forward tcp:5900 tcp:5900
+// ---------------------------------------------------------------------------
+struct VncPixelFmt {
+  uint8_t bpp = 32;
+  uint8_t depth = 24;
+  uint8_t big_endian = 0;
+  uint8_t true_colour = 1;
+  uint16_t red_max = 255;
+  uint16_t green_max = 255;
+  uint16_t blue_max = 255;
+  uint8_t red_shift = 16;
+  uint8_t green_shift = 8;
+  uint8_t blue_shift = 0;
+};
+
+void serve_vnc_client(int cfd) {
+  struct VncGuard {
+    VncGuard() {
+      g_cast.active_handlers.fetch_add(1, std::memory_order_relaxed);
+      g_cast.stream_clients.fetch_add(1, std::memory_order_relaxed);
+    }
+    ~VncGuard() {
+      g_cast.stream_clients.fetch_sub(1, std::memory_order_relaxed);
+      g_cast.active_handlers.fetch_sub(1, std::memory_order_relaxed);
+    }
+  } guard;
+
+  int one = 1;
+  setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+  struct timeval tv { 5, 0 };
+  setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+  // 1. RFB 3.8 version handshake
+  static constexpr char kRfbVer[] = "RFB 003.008\n";
+  if (!send_all(cfd, kRfbVer, 12)) {
+    close(cfd);
+    return;
+  }
+  char client_ver[12];
+  if (!recv_all(cfd, client_ver, 12, 5000) || std::memcmp(client_ver, "RFB ", 4) != 0) {
+    close(cfd);
+    return;
+  }
+  bool rfb33 = (std::memcmp(client_ver, "RFB 003.003", 11) == 0);
+
+  // 2. Security negotiation: SecurityType = 1 (None) — loopback 127.0.0.1 ONLY
+  if (rfb33) {
+    uint8_t sec[4] = {0, 0, 0, 1};
+    if (!send_all(cfd, sec, 4)) { close(cfd); return; }
+  } else {
+    uint8_t sec_types[2] = {1, 1};  // 1 type: None (1)
+    if (!send_all(cfd, sec_types, 2)) { close(cfd); return; }
+    uint8_t chosen = 0;
+    if (!recv_all(cfd, &chosen, 1, 5000) || chosen != 1) { close(cfd); return; }
+    uint8_t sec_ok[4] = {0, 0, 0, 0};
+    if (!send_all(cfd, sec_ok, 4)) { close(cfd); return; }
+  }
+
+  // 3. ClientInit (1 byte shared-flag)
+  uint8_t shared_flag = 1;
+  if (!recv_all(cfd, &shared_flag, 1, 5000)) { close(cfd); return; }
+
+  // Wait briefly for initial frame dimensions if needed
+  int vnc_w = 0, vnc_h = 0, fb_w = 1904, fb_h = 3040;
+  {
+    std::lock_guard<std::mutex> lk(g_cast.fb_mu);
+    fb_w = g_cast.fb_w > 0 ? g_cast.fb_w : 1904;
+    fb_h = g_cast.fb_h > 0 ? g_cast.fb_h : 3040;
+    vnc_w = g_cast.out_w > 0 ? g_cast.out_w : std::max(1, fb_w / std::max(1, std::min(fb_w, fb_h) / kMaxVncShortSide));
+    vnc_h = g_cast.out_h > 0 ? g_cast.out_h : std::max(1, fb_h / std::max(1, std::min(fb_w, fb_h) / kMaxVncShortSide));
+  }
+
+  // 4. ServerInit
+  const char* name = "Gugu-YARP TB322FC Recovery";
+  const uint32_t name_len = static_cast<uint32_t>(std::strlen(name));
+  std::vector<uint8_t> init(24 + name_len, 0);
+  write_be16(init.data() + 0, static_cast<uint16_t>(vnc_w));
+  write_be16(init.data() + 2, static_cast<uint16_t>(vnc_h));
+  init[4] = 32;  // bits-per-pixel
+  init[5] = 24;  // depth
+  init[6] = 0;   // little-endian
+  init[7] = 1;   // true-colour
+  write_be16(init.data() + 8, 255);   // red-max
+  write_be16(init.data() + 10, 255);  // green-max
+  write_be16(init.data() + 12, 255);  // blue-max
+  init[14] = 16;  // red-shift
+  init[15] = 8;   // green-shift
+  init[16] = 0;   // blue-shift
+  write_be32(init.data() + 20, name_len);
+  std::memcpy(init.data() + 24, name, name_len);
+  if (!send_all(cfd, init.data(), init.size())) { close(cfd); return; }
+
+  VncPixelFmt pf;
+  bool pointer_down = false;
+  uint64_t last_sent_seq = 0;
+  std::vector<uint8_t> rgb_copy;
+  std::vector<uint8_t> pix_buf;
+
+  while (g_cast.running.load()) {
+    uint8_t msg_type = 0;
+    struct pollfd pfd { cfd, POLLIN, 0 };
+    int r = poll(&pfd, 1, 200);
+    if (r == 0) continue;
+    if (r < 0) break;
+    if (!recv_all(cfd, &msg_type, 1, 1000)) break;
+
+    if (msg_type == 0) {
+      // SetPixelFormat (3 pad + 16 pixel format)
+      uint8_t buf[19];
+      if (!recv_all(cfd, buf, sizeof(buf))) break;
+      pf.bpp = buf[3];
+      pf.depth = buf[4];
+      pf.big_endian = buf[5];
+      pf.true_colour = buf[6];
+      pf.red_max = read_be16(buf + 7);
+      pf.green_max = read_be16(buf + 9);
+      pf.blue_max = read_be16(buf + 11);
+      pf.red_shift = buf[13];
+      pf.green_shift = buf[14];
+      pf.blue_shift = buf[15];
+    } else if (msg_type == 2) {
+      // SetEncodings (1 pad + 2 count + 4*count)
+      uint8_t hdr[3];
+      if (!recv_all(cfd, hdr, 3)) break;
+      uint16_t cnt = read_be16(hdr + 1);
+      if (cnt > 256) break;
+      std::vector<uint8_t> skip(static_cast<size_t>(cnt) * 4);
+      if (cnt > 0 && !recv_all(cfd, skip.data(), skip.size())) break;
+    } else if (msg_type == 3) {
+      // FramebufferUpdateRequest (1 incremental + 2 x + 2 y + 2 w + 2 h)
+      uint8_t req[9];
+      if (!recv_all(cfd, req, 9)) break;
+      bool incremental = (req[0] != 0);
+
+      // If incremental and unchanged, wait briefly (up to 60ms) to avoid busy spin
+      int sw = 0, sh = 0;
+      uint64_t seq = 0;
+      for (int wait_i = 0; wait_i < 4; ++wait_i) {
+        {
+          std::lock_guard<std::mutex> lk(g_cast.fb_mu);
+          seq = g_cast.frame_seq;
+          if (!g_cast.rgb_downscaled.empty() && (!incremental || seq != last_sent_seq || wait_i == 3)) {
+            sw = g_cast.out_w;
+            sh = g_cast.out_h;
+            fb_w = g_cast.fb_w;
+            fb_h = g_cast.fb_h;
+            rgb_copy = g_cast.rgb_downscaled;
+            break;
+          }
+        }
+        usleep(16000);
+      }
+      if (sw <= 0 || sh <= 0 || rgb_copy.empty()) {
+        // Send empty 0-rect update to keep client responsive
+        uint8_t empty[4] = {0, 0, 0, 0};
+        if (!send_all(cfd, empty, 4)) break;
+        continue;
+      }
+
+      const int bytes_pp = (pf.bpp == 16) ? 2 : 4;
+      pix_buf.resize(static_cast<size_t>(vnc_w) * vnc_h * bytes_pp);
+      for (int y = 0; y < vnc_h; ++y) {
+        int sy = std::min(sh - 1, (y * sh) / vnc_h);
+        const uint8_t* srow = rgb_copy.data() + static_cast<size_t>(sy) * sw * 3;
+        uint8_t* drow = pix_buf.data() + static_cast<size_t>(y) * vnc_w * bytes_pp;
+        for (int x = 0; x < vnc_w; ++x) {
+          int sx = std::min(sw - 1, (x * sw) / vnc_w);
+          uint32_t R = srow[sx * 3 + 0];
+          uint32_t G = srow[sx * 3 + 1];
+          uint32_t B = srow[sx * 3 + 2];
+          uint32_t rv = (pf.red_max == 255) ? R : (R * pf.red_max / 255);
+          uint32_t gv = (pf.green_max == 255) ? G : (G * pf.green_max / 255);
+          uint32_t bv = (pf.blue_max == 255) ? B : (B * pf.blue_max / 255);
+          uint32_t px = (rv << pf.red_shift) | (gv << pf.green_shift) | (bv << pf.blue_shift);
+          if (bytes_pp == 4) {
+            if (pf.big_endian) {
+              write_be32(drow + x * 4, px);
+            } else {
+              write_le32(drow + x * 4, px);
+            }
+          } else {
+            if (pf.big_endian) {
+              write_be16(drow + x * 2, static_cast<uint16_t>(px));
+            } else {
+              drow[x * 2 + 0] = static_cast<uint8_t>(px & 0xFF);
+              drow[x * 2 + 1] = static_cast<uint8_t>((px >> 8) & 0xFF);
+            }
+          }
+        }
+      }
+
+      uint8_t hdr[16];
+      hdr[0] = 0;  // FramebufferUpdate
+      hdr[1] = 0;
+      write_be16(hdr + 2, 1);  // 1 rect
+      write_be16(hdr + 4, 0);  // x
+      write_be16(hdr + 6, 0);  // y
+      write_be16(hdr + 8, static_cast<uint16_t>(vnc_w));
+      write_be16(hdr + 10, static_cast<uint16_t>(vnc_h));
+      write_be32(hdr + 12, 0);  // Raw encoding
+      if (!send_all(cfd, hdr, sizeof(hdr)) || !send_all(cfd, pix_buf.data(), pix_buf.size())) {
+        break;
+      }
+      last_sent_seq = seq;
+    } else if (msg_type == 4) {
+      // KeyEvent (1 down + 2 pad + 4 keysym)
+      uint8_t ke[7];
+      if (!recv_all(cfd, ke, 7)) break;
+      bool down = (ke[0] != 0);
+      uint32_t keysym = read_be32(ke + 3);
+      if (down) {
+        if (keysym == 0xFF1B || keysym == 0xFF08) {  // Esc / Backspace
+          gui2_input_inject_remote_key(gui2_key_action::BACK);
+        } else if (keysym == 0xFF50) {  // Home
+          gui2_input_inject_remote_key(gui2_key_action::HOME);
+        } else if (keysym == 0xFFC9 || keysym == 0xFF13) {  // F12 / Pause
+          gui2_input_inject_remote_key(gui2_key_action::TOGGLE_SCREEN);
+        }
+      }
+    } else if (msg_type == 5) {
+      // PointerEvent (1 button-mask + 2 x + 2 y)
+      uint8_t pe[5];
+      if (!recv_all(cfd, pe, 5)) break;
+      uint8_t mask = pe[0];
+      int vx = read_be16(pe + 1);
+      int vy = read_be16(pe + 3);
+      int fx = std::clamp(vx * fb_w / std::max(1, vnc_w), 0, fb_w - 1);
+      int fy = std::clamp(vy * fb_h / std::max(1, vnc_h), 0, fb_h - 1);
+      bool left_down = (mask & 1) != 0;
+      if (left_down) {
+        gui2_input_inject_remote_touch(fx, fy, true);
+        pointer_down = true;
+      } else if (pointer_down) {
+        gui2_input_inject_remote_touch(fx, fy, false);
+        pointer_down = false;
+      }
+      // Right-click triggers BACK cleanly
+      if (mask & 4) {
+        gui2_input_inject_remote_key(gui2_key_action::BACK);
+      }
+    } else if (msg_type == 6) {
+      // ClientCutText (3 pad + 4 len + len)
+      uint8_t hdr[7];
+      if (!recv_all(cfd, hdr, 7)) break;
+      uint32_t len = read_be32(hdr + 3);
+      if (len > 65536) break;
+      std::vector<uint8_t> skip(len);
+      if (len > 0 && !recv_all(cfd, skip.data(), len)) break;
+    } else {
+      break;
+    }
+  }
+  close(cfd);
+}
+
+int open_loopback_listener(uint16_t port) {
   int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return;
+  if (fd < 0) return -1;
   int one = 1;
   setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
 
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
-  addr.sin_port = htons(kCastPort);
-  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // 127.0.0.1 ONLY (USB ADB forward only!)
-  if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(fd, 2) != 0) {
+  addr.sin_port = htons(port);
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // 127.0.0.1 ONLY (USB ADB forward/reverse only!)
+  if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || listen(fd, 8) != 0) {
     close(fd);
-    return;
+    return -1;
   }
-  g_cast.listen_fd = fd;
+  return fd;
+}
+
+void cast_server_loop() {
+  int fd = open_loopback_listener(kCastPort);
+  if (fd < 0) return;
+  g_cast.cast_listen_fd = fd;
 
   while (g_cast.running.load()) {
     struct pollfd pfd { fd, POLLIN, 0 };
-    int r = poll(&pfd, 1, 250);
-    if (r <= 0) continue;
+    if (poll(&pfd, 1, 200) <= 0) continue;
     int cfd = accept(fd, nullptr, nullptr);
     if (cfd < 0) continue;
-    serve_client(cfd);
+    if (g_cast.active_handlers.load() >= kMaxActiveClients) {
+      close(cfd);
+      continue;
+    }
+    std::thread(serve_cast_client, cfd).detach();
   }
 
   close(fd);
-  g_cast.listen_fd = -1;
+  g_cast.cast_listen_fd = -1;
+}
+
+void vnc_server_loop() {
+  int fd = open_loopback_listener(kVncPort);
+  if (fd < 0) return;
+  g_cast.vnc_listen_fd = fd;
+
+  while (g_cast.running.load()) {
+    struct pollfd pfd { fd, POLLIN, 0 };
+    if (poll(&pfd, 1, 200) <= 0) continue;
+    int cfd = accept(fd, nullptr, nullptr);
+    if (cfd < 0) continue;
+    if (g_cast.active_handlers.load() >= kMaxActiveClients) {
+      close(cfd);
+      continue;
+    }
+    std::thread(serve_vnc_client, cfd).detach();
+  }
+
+  close(fd);
+  g_cast.vnc_listen_fd = -1;
 }
 
 }  // namespace
@@ -214,22 +803,59 @@ void gugu_adb_cast_start(int fb_width, int fb_height) {
     g_cast.out_h = std::max(1, fb_height / g_cast.scale);
     g_cast.rgb_downscaled.assign(static_cast<size_t>(g_cast.out_w) * g_cast.out_h * 3, 0);
     g_cast.frame_seq = 0;
+    g_cast.last_hash = 0;
+    g_cast.snap_seq = 0;
   }
-  g_cast.server_thread = std::thread(server_loop);
+  g_cast.cast_server_thread = std::thread(cast_server_loop);
+  g_cast.vnc_server_thread = std::thread(vnc_server_loop);
 }
 
 void gugu_adb_cast_stop() {
   if (!g_cast.running.exchange(false)) return;
-  if (g_cast.listen_fd >= 0) shutdown(g_cast.listen_fd, SHUT_RDWR);
-  if (g_cast.server_thread.joinable()) g_cast.server_thread.join();
+  g_cast.snap_cv.notify_all();
+  if (g_cast.cast_listen_fd >= 0) shutdown(g_cast.cast_listen_fd, SHUT_RDWR);
+  if (g_cast.vnc_listen_fd >= 0) shutdown(g_cast.vnc_listen_fd, SHUT_RDWR);
+  if (g_cast.cast_server_thread.joinable()) g_cast.cast_server_thread.join();
+  if (g_cast.vnc_server_thread.joinable()) g_cast.vnc_server_thread.join();
+  // Wait briefly for detached handlers to notice running==false
+  for (int i = 0; i < 40 && g_cast.active_handlers.load() > 0; ++i) usleep(10000);
 }
 
 void gugu_adb_cast_submit_bgra(const uint8_t* bgra, int width, int height) {
   if (bgra == nullptr || width <= 0 || height <= 0) return;
-  // Zero overhead when nobody is mirroring over ADB!
-  if (!g_cast.has_client.load(std::memory_order_relaxed)) return;
+
+  const bool need_snap = g_cast.want_full_snap.exchange(false, std::memory_order_acq_rel);
+  const bool need_stream = g_cast.stream_clients.load(std::memory_order_relaxed) > 0;
+  // Zero CPU overhead when nobody is casting or taking a screenshot over ADB!
+  if (!need_snap && !need_stream) return;
+
+  const size_t full_bytes = static_cast<size_t>(width) * height * 4;
+
+  if (need_snap) {
+    {
+      std::lock_guard<std::mutex> lk(g_cast.fb_mu);
+      g_cast.snap_w = width;
+      g_cast.snap_h = height;
+      g_cast.snap_bgra.assign(bgra, bgra + full_bytes);
+      ++g_cast.snap_seq;
+    }
+    g_cast.snap_cv.notify_all();
+    if (!need_stream) return;
+  }
+
+  // Throttle streaming downsample to <= 30 Hz and skip identical frames
+  auto now = std::chrono::steady_clock::now();
+  uint64_t h = fast_frame_hash(bgra, full_bytes);
 
   std::lock_guard<std::mutex> lk(g_cast.fb_mu);
+  if (g_cast.frame_seq > 0 && h == g_cast.last_hash) {
+    return;
+  }
+  if (g_cast.frame_seq > 0 &&
+      std::chrono::duration_cast<std::chrono::milliseconds>(now - g_cast.last_sample_tp).count() < 30) {
+    return;
+  }
+
   if (width != g_cast.fb_w || height != g_cast.fb_h) {
     g_cast.fb_w = width;
     g_cast.fb_h = height;
@@ -254,6 +880,8 @@ void gugu_adb_cast_submit_bgra(const uint8_t* bgra, int width, int height) {
       dst_row[x * 3 + 2] = px[0];
     }
   }
+  g_cast.last_hash = h;
+  g_cast.last_sample_tp = now;
   ++g_cast.frame_seq;
 }
 

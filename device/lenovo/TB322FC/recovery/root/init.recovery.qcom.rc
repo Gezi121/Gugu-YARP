@@ -49,10 +49,13 @@
 # ---------------------------------------------------------------------------
 
 on early-init
-    # Default-on root USB ADB for instant remote debugging & GuguCast screen mirroring
+    # Default-on root USB ADB for instant remote debugging & universal ADB screen mirroring
+    # (scrcpy v1/v2/v3, LenovoPadTools, 紫罗兰工具箱, QtScrcpy, VNC :5900, screencap/input/wm, GuguCast)
     setprop service.adb.root 1
     setprop ro.adb.secure 0
     setprop persist.sys.usb.config adb
+    mkdir /data/local 0777 root root
+    mkdir /data/local/tmp 0777 root root
 
     # --- twrp-16.0: mkbootfs 0644 compensation (mode first, path second) ---
     chmod 0755 /vendor/bin/qseecomd
@@ -63,6 +66,7 @@ on early-init
     chmod 0755 /vendor/bin/cnss-daemon
     chmod 0755 /system/bin/gugu_wifi_bringup.sh
     chmod 0755 /system/bin/gugu_grab_logs.sh
+    chmod 0755 /system/bin/wm
     chmod 0755 /vendor/bin/prepdecrypt.sh
     chmod 0755 /vendor/bin/init.kernel.post_boot-sun_default_6_2.sh
     chmod 0755 /vendor/bin/hw/android.hardware.boot-service.qti
@@ -222,6 +226,8 @@ on fs
      # by TWRP), so starting it here is safe and overlaps with module loading.
      start fox_spu_bringup
      start fox_clear_bcb
+     mkdir /data/local 0777 root root
+     mkdir /data/local/tmp 0777 root root
      setprop twrp.module.handler_done true
 
 # ---------------------------------------------------------------------------

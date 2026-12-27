@@ -38,9 +38,9 @@ def patch_tools_and_additions(repo_root: Path, rec_dir: Path) -> None:
     print("==> Step 1: Install gugu_avb, gugu_patcher, gugu_sn, gugu_edl + GUI2 additions + modern font")
     tools_dst = rec_dir / "gugu_tools"
     tools_dst.mkdir(parents=True, exist_ok=True)
-    for mod in ("gugu_avb", "gugu_patcher", "gugu_sn", "gugu_edl"):
+    for mod in ("gugu_avb", "gugu_patcher", "gugu_sn", "gugu_edl", "gugu_cast_tools"):
         copy_tree_clean(repo_root / "tools" / mod, tools_dst / mod)
-    print(f"  [ok]   copied gugu_avb, gugu_patcher, gugu_sn, gugu_edl -> {tools_dst}")
+    print(f"  [ok]   copied gugu_avb, gugu_patcher, gugu_sn, gugu_edl, gugu_cast_tools -> {tools_dst}")
 
     add_root = repo_root / "recovery" / "gui2_additions"
     gui2_dir = rec_dir / "gui2"
@@ -74,8 +74,8 @@ def patch_gui2_android_bp(rec_dir: Path) -> None:
     replace_once(
         bp,
         '    required: ["gui2_fonts"],',
-        '    required: ["gui2_fonts", "gugu_avb", "gugu_patcher", "gugu_sn", "gugu_edl"],',
-        '"gugu_edl"',
+        '    required: ["gui2_fonts", "gugu_avb", "gugu_patcher", "gugu_sn", "gugu_edl", "gugu_scrcpy_app_process", "gugu_screencap", "gugu_input"],',
+        '"gugu_scrcpy_app_process"',
         "gui2/Android.bp required gugu binaries",
     )
     replace_once(

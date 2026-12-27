@@ -1,0 +1,15 @@
+#!/system/bin/sh
+# Gugu-YARP Recovery `wm` compatibility shim for PC casting & ADB toolboxes
+case "$1" in
+  size)
+    echo "Physical size: 1904x3040"
+    ;;
+  density)
+    echo "Physical density: 406"
+    ;;
+  *)
+    echo "Window manager shim (Gugu-YARP Recovery)"
+    echo "  wm size     -> Physical size: 1904x3040"
+    echo "  wm density  -> Physical density: 406"
+    ;;
+esac
