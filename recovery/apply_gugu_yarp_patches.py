@@ -1570,6 +1570,9 @@ def patch_router_and_state(rec_dir: Path) -> None:
         "  bool gugu_avb_auto_sign = true;\n"
         "  int gugu_patch_repo = 0;\n"
         "  int gugu_patch_mirror = 1;\n"
+        "  int gugu_patch_source_mode = 0;\n"
+        "  std::string gugu_patch_custom_img;\n"
+        "  bool gugu_patch_picking_img = false;\n"
         "  bool gugu_patch_chained = false;\n"
         "  int gugu_sn_edition = 0;\n"
         "  int gugu_sn_gen_mode = 0;\n"
@@ -2128,6 +2131,7 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
     page_state.install_queue.clear();
     page_state.install_from_file_manager = false;
     page_state.install_repack = false;
+    page_state.gugu_patch_picking_img = false;
     navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
     return;
   }
@@ -2780,10 +2784,27 @@ static void gugu_patch_check_cb(lv_event_t* event) {
   navigate_to(page_kind::GUGU_PATCH, nullptr, page_transition::REPLACE);
 }
 
+static void gugu_patch_source_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  const auto* val = static_cast<const int*>(lv_event_get_user_data(event));
+  if (val == nullptr) return;
+  page_state.gugu_patch_source_mode = *val;
+  navigate_to(page_kind::GUGU_PATCH, nullptr, page_transition::REPLACE);
+}
+
+static void gugu_patch_pick_img_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  page_state.gugu_patch_picking_img = true;
+  page_state.install_repack = false;
+  navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
+}
+
 static void gugu_patch_run_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  const std::string custom_src =
+      (page_state.gugu_patch_source_mode == 1) ? page_state.gugu_patch_custom_img : "";
   gugu_svc.start_patch_and_sign(page_state.gugu_patch_repo, page_state.gugu_patch_mirror,
-                                page_state.gugu_patch_chained);
+                                page_state.gugu_patch_chained, custom_src);
   navigate_to(page_kind::GUGU_PATCH, nullptr, page_transition::REPLACE);
 }
 
@@ -2798,6 +2819,8 @@ static void show_gugu_patch_page(page_transition transition) {
   opt.detected_kmi = gugu_svc.detected_kmi();
   opt.selected_repo = page_state.gugu_patch_repo;
   opt.selected_mirror = page_state.gugu_patch_mirror;
+  opt.source_mode = page_state.gugu_patch_source_mode;
+  opt.custom_image_path = page_state.gugu_patch_custom_img;
   opt.chained_mode = page_state.gugu_patch_chained;
   opt.busy = gugu_svc.is_busy();
   opt.status_text = gugu_svc.patch_status(&err);
@@ -2806,10 +2829,13 @@ static void show_gugu_patch_page(page_transition transition) {
   opt.log_lines = gugu_svc.patch_logs();
   opt.repo_indices = row_indices(opt.repos.size());
   opt.mirror_values = kGuguMirrorValues;
+  opt.source_values = kGuguModeValues;
   opt.mode_values = kGuguModeValues;
   opt.open_wifi_callback = home_hero_wifi_cb;
   opt.repo_callback = gugu_patch_repo_cb;
   opt.mirror_callback = gugu_patch_mirror_cb;
+  opt.source_mode_callback = gugu_patch_source_cb;
+  opt.pick_custom_image_callback = gugu_patch_pick_img_cb;
   opt.mode_callback = gugu_patch_mode_cb;
   opt.check_latest_callback = gugu_patch_check_cb;
   opt.run_patch_callback = gugu_patch_run_cb;
@@ -3108,6 +3134,13 @@ static void show_home_page(page_transition transition) {
         '  page_state.install_selection = file_manager_join(folder, name);',
         'static void select_install_file(const std::string& folder, const std::string& name) {\n'
         '  const std::string picked_path = file_manager_join(folder, name);\n'
+        '  if (page_state.gugu_patch_picking_img) {\n'
+        '    page_state.gugu_patch_picking_img = false;\n'
+        '    page_state.gugu_patch_source_mode = 1;\n'
+        '    page_state.gugu_patch_custom_img = picked_path;\n'
+        '    navigate_to(page_kind::GUGU_PATCH, nullptr, page_transition::POP);\n'
+        '    return;\n'
+        '  }\n'
         '  if (gugu_svc.is_edl_9008_file(picked_path)) {\n'
         '    int idx = 0;\n'
         '    gugu_svc.select_custom_edl_path(picked_path, &idx);\n'

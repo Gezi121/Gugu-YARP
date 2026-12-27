@@ -52,6 +52,8 @@ struct PatchRequest {
   gugu_avb::SignMode sign_mode = gugu_avb::SignMode::NON_CHAINED;
   std::string key_pem_path;         // empty = built-in Y700 AOSP testkey_rsa4096
   std::string local_asset_path;     // optional offline APK/ZIP/KO/IMG override
+  std::string custom_source_image;  // empty = extract active device partition; non-empty = patch this local .img!
+  std::string export_dir = "/sdcard/Gugu-YARP/patched";
   std::string work_dir = "/tmp/gugu_patcher";
   std::string backup_dir = "/sdcard/Gugu-YARP/backups";
   std::string block_dir = "/dev/block/by-name";

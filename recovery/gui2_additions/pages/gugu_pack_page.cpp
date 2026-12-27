@@ -154,7 +154,7 @@ void build_gugu_pack_page(const gugu_pack_page_options& options) {
       {"一键制作 boot 内核包", "导出当前槽位 boot 并校验 AVB", 0x2B7FFF},
       {"一键制作 init_boot + vb 包", "导出 init_boot 与 vbmeta 并校验", 0x10B981},
       {"一键制作完整引导包", "boot / init_boot / vendor_boot / dtbo / vb", 0x6366F1},
-      {"一键制作 recovery + vb 包", "导出当前 Recovery 与 vbmeta", 0xF59E0B},
+      {"一键制作 recovery 卡刷包", "独立导出当前槽位 recovery 并校验", 0xF59E0B},
   };
   const int pcell_w = std::max(1, (metrics.content_width - gap) / 2);
   lv_obj_t* pgrid = lv_obj_create(body);

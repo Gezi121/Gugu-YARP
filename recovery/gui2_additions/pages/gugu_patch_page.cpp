@@ -289,10 +289,83 @@ void build_gugu_patch_page(const gugu_patch_page_options& options) {
     lv_obj_set_style_text_font(sub_lbl, metrics.status_font, LV_PART_MAIN);
   }
 
+  // Image Source Selector: Device Live Partition vs Custom Local Image (.img)
+  gui2_components::create_section_label(body, metrics, "修补目标镜像来源");
+  lv_obj_t* srctrack = create_seg_track(body, metrics, metrics.content_width);
+  const int seg_h = gui2_core::ui_px(92);
+  const int sw = std::max(1, (metrics.content_width - gui2_core::ui_px(24)) / 2);
+  create_seg_item(srctrack, metrics, sw, seg_h, "本机当前分区提取", options.source_mode == 0,
+                  options.source_mode_callback,
+                  options.source_values == nullptr ? nullptr : &options.source_values[0],
+                  options.press_guard_callback);
+  create_seg_item(srctrack, metrics, sw, seg_h, "自选本地镜像 (.img)", options.source_mode == 1,
+                  options.source_mode_callback,
+                  options.source_values == nullptr ? nullptr : &options.source_values[1],
+                  options.press_guard_callback);
+
+  if (options.source_mode == 1) {
+    lv_obj_t* pcard = lv_obj_create(body);
+    lv_obj_set_width(pcard, metrics.content_width);
+    lv_obj_set_height(pcard, LV_SIZE_CONTENT);
+    gui2_core::set_surface_style(pcard, metrics.card_color);
+    lv_obj_set_style_radius(pcard, gui2_core::ui_px(30), LV_PART_MAIN);
+    lv_obj_set_style_pad_all(pcard, pad * 80 / 100, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(pcard, gui2_core::ui_px(14), LV_PART_MAIN);
+    gui2_core::set_card_shadow(pcard);
+    lv_obj_set_layout(pcard, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(pcard, LV_FLEX_FLOW_COLUMN);
+    gui2_core::disable_scrolling(pcard);
+
+    lv_obj_t* prow = lv_obj_create(pcard);
+    lv_obj_set_width(prow, std::max(1, metrics.content_width - pad * 160 / 100));
+    lv_obj_set_height(prow, LV_SIZE_CONTENT);
+    gui2_core::set_surface_style(prow, metrics.card_color, LV_OPA_TRANSP);
+    lv_obj_set_style_pad_all(prow, 0, LV_PART_MAIN);
+    lv_obj_set_layout(prow, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(prow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(prow, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    gui2_core::disable_scrolling(prow);
+
+    lv_obj_t* pl = lv_label_create(prow);
+    lv_label_set_text(pl, options.custom_image_path.empty()
+                              ? "尚未选择镜像（点右侧浏览选择 .img）"
+                              : options.custom_image_path.c_str());
+    lv_label_set_long_mode(pl, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(pl, std::max(1, metrics.content_width - pad * 160 / 100 - gui2_core::ui_px(290)));
+    lv_obj_set_style_text_color(
+        pl, options.custom_image_path.empty() ? metrics.secondary_text : metrics.primary_text,
+        LV_PART_MAIN);
+    lv_obj_set_style_text_font(pl, metrics.status_font, LV_PART_MAIN);
+
+    lv_obj_t* pbtn = lv_obj_create(prow);
+    lv_obj_set_size(pbtn, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_clickable(pbtn, true);
+    gui2_core::set_surface_style(pbtn, metrics.accent_surface);
+    lv_obj_set_style_radius(pbtn, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(pbtn, gui2_core::ui_px(24), LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(pbtn, gui2_core::ui_px(10), LV_PART_MAIN);
+    gui2_core::disable_scrolling(pbtn);
+    if (options.press_guard_callback != nullptr)
+      lv_obj_add_event_cb(pbtn, options.press_guard_callback, LV_EVENT_ALL, nullptr);
+    if (options.pick_custom_image_callback != nullptr)
+      lv_obj_add_event_cb(pbtn, options.pick_custom_image_callback, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t* pbl = lv_label_create(pbtn);
+    lv_label_set_text(pbl, "浏览选择镜像");
+    lv_obj_set_style_text_color(pbl, metrics.accent, LV_PART_MAIN);
+    lv_obj_set_style_text_font(pbl, bold_or_text(metrics), LV_PART_MAIN);
+
+    lv_obj_t* tip = lv_label_create(pcard);
+    lv_label_set_text(tip, "自选模式修补并 AVB 签名后将导出至 /sdcard/Gugu-YARP/patched/（不覆盖本机槽位）");
+    lv_label_set_long_mode(tip, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(tip, std::max(1, metrics.content_width - pad * 160 / 100));
+    lv_obj_set_style_text_color(tip, metrics.secondary_text, LV_PART_MAIN);
+    lv_obj_set_style_text_font(tip, metrics.status_font, LV_PART_MAIN);
+  }
+
   // Segmented Mirror Selector
   gui2_components::create_section_label(body, metrics, strings.gugu_patch_mirror_section);
   lv_obj_t* mtrack = create_seg_track(body, metrics, metrics.content_width);
-  const int seg_h = gui2_core::ui_px(92);
   const char* mirror_names[3] = {strings.gugu_mirror_direct, "gh-proxy.org", "ghfast.top"};
   const int mw = std::max(1, (metrics.content_width - gui2_core::ui_px(32)) / 3);
   for (int m = 0; m < 3; ++m) {
@@ -305,7 +378,6 @@ void build_gugu_patch_page(const gugu_patch_page_options& options) {
   // Segmented AVB Sign Mode
   gui2_components::create_section_label(body, metrics, strings.gugu_avb_mode_section);
   lv_obj_t* strack = create_seg_track(body, metrics, metrics.content_width);
-  const int sw = std::max(1, (metrics.content_width - gui2_core::ui_px(24)) / 2);
   create_seg_item(strack, metrics, sw, seg_h, strings.gugu_avb_mode_nonchained,
                   !options.chained_mode, options.mode_callback,
                   options.mode_values == nullptr ? nullptr : &options.mode_values[0],

@@ -95,6 +95,9 @@ int main(int argc, char** argv) {
         req.mirror = parse_mirror(argv[++i], &req.custom_mirror);
       } else if (a == "--local" && i + 1 < argc) {
         req.local_asset_path = argv[++i];
+      } else if (a == "--src-img" && i + 1 < argc) {
+        req.custom_source_image = argv[++i];
+        req.dry_run_no_flash = true;
       } else if (a == "--slot" && i + 1 < argc) {
         req.slot_suffix = argv[++i];
       } else if (a == "--block-dir" && i + 1 < argc) {

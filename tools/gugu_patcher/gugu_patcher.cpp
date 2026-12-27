@@ -338,19 +338,25 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
     return "";
   };
 
-  std::string src_target = resolve_part(res.target_partition);
-  std::string src_boot = resolve_part("boot");
+  const bool using_custom_img = !req.custom_source_image.empty();
+  std::string src_target = using_custom_img ? req.custom_source_image : resolve_part(res.target_partition);
+  std::string src_boot = (using_custom_img && res.target_partition == "boot")
+                             ? req.custom_source_image
+                             : resolve_part("boot");
   std::string src_vbmeta = resolve_part("vbmeta");
-  if (src_target.empty()) {
-    res.message = "Cannot locate source partition '" + res.target_partition + "' in " + req.block_dir;
+  if (src_target.empty() || access(src_target.c_str(), R_OK) != 0) {
+    res.message = using_custom_img
+                      ? ("无法读取自选本地镜像: " + req.custom_source_image)
+                      : ("Cannot locate source partition '" + res.target_partition + "' in " + req.block_dir);
     return res;
   }
 
-  log_line(req, "Backing up original " + res.target_partition + " & vbmeta -> " + bdir);
+  log_line(req, using_custom_img ? ("使用自选本地镜像作为修补源: " + src_target)
+                                 : ("从本机当前槽位提取 " + res.target_partition + " 并备份 -> " + bdir));
   std::string bak_target = bdir + "/" + res.target_partition + ".img";
   std::string bak_vbmeta = bdir + "/vbmeta.img";
   if (!copy_file(src_target, bak_target)) {
-    res.message = "Backup failed for " + src_target;
+    res.message = "Backup/copy failed for " + src_target;
     return res;
   }
   if (!src_vbmeta.empty()) copy_file(src_vbmeta, bak_vbmeta);
@@ -717,7 +723,7 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
     return res;
   }
 
-  if (!req.dry_run_no_flash) {
+  if (!req.dry_run_no_flash && !using_custom_img) {
     log_line(req, "Flashing signed " + res.target_partition + " -> " + src_target);
     if (!copy_file(res.signed_image_path, src_target)) {
       res.message = "Failed writing signed image to " + src_target;
@@ -731,12 +737,27 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
       }
     }
     res.flashed = true;
+  } else if (!req.export_dir.empty()) {
+    mkdir_p(req.export_dir);
+    std::string exp_img = req.export_dir + "/" + entry.key + "_" + res.target_partition +
+                          "_signed_" + ts + ".img";
+    if (copy_file(res.signed_image_path, exp_img)) {
+      res.signed_image_path = exp_img;
+      log_line(req, "已导出修补并签名后的镜像 -> " + exp_img);
+    }
+    if (res.vbmeta_updated && !res.signed_vbmeta_path.empty()) {
+      std::string exp_vbm = req.export_dir + "/vbmeta_synced_" + ts + ".img";
+      if (copy_file(res.signed_vbmeta_path, exp_vbm)) {
+        res.signed_vbmeta_path = exp_vbm;
+        log_line(req, "已同步导出配套 vbmeta -> " + exp_vbm);
+      }
+    }
   }
 
   res.ok = true;
-  res.message = "OK (" + std::string(entry.display_name) + " " + res.release_tag + ", " +
+  res.message = "完成 (" + std::string(entry.display_name) + " " + res.release_tag + ", " +
                 gugu_avb::verdict_name(res.final_verdict) +
-                (res.flashed ? ", flashed)" : ", dry-run signed)");
+                (res.flashed ? ", 已刷入本机)" : (", 已导出至 " + res.signed_image_path + ")"));
   return res;
 }
 

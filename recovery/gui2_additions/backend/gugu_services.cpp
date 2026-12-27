@@ -526,10 +526,11 @@ void gugu_services::start_check_latest(int repo_idx, int mirror_idx) {
   });
 }
 
-void gugu_services::start_patch_and_sign(int repo_idx, int mirror_idx, bool chained_mode) {
+void gugu_services::start_patch_and_sign(int repo_idx, int mirror_idx, bool chained_mode,
+                                         const std::string& custom_source_image) {
   if (busy_.exchange(true)) return;
   join_worker();
-  worker_ = std::thread([this, repo_idx, mirror_idx, chained_mode]() {
+  worker_ = std::thread([this, repo_idx, mirror_idx, chained_mode, custom_source_image]() {
     gugu_patcher::PatchRequest req;
     req.repo = static_cast<gugu_patcher::RepoId>(
         std::clamp(repo_idx, 0, static_cast<int>(gugu_patcher::RepoId::COUNT) - 1));
@@ -538,6 +539,8 @@ void gugu_services::start_patch_and_sign(int repo_idx, int mirror_idx, bool chai
                                    : gugu_http::MirrorMode::DIRECT;
     req.sign_mode = chained_mode ? gugu_avb::SignMode::CHAINED : gugu_avb::SignMode::NON_CHAINED;
     req.slot_suffix = active_slot_suffix();
+    req.custom_source_image = custom_source_image;
+    req.dry_run_no_flash = !custom_source_image.empty();
     req.auto_sign = true;
     req.log_cb = [this](const std::string& line) { push_patch_log(line); };
 
@@ -972,8 +975,7 @@ void gugu_services::start_pack_preset(int preset_id, bool both_slots, bool auto_
                             "full_boot_5parts", both_slots, auto_fix_avb, chained_mode);
       break;
     case 3:
-      start_pack_partitions({"recovery", "vbmeta"}, "recovery_vbmeta", both_slots, auto_fix_avb,
-                            chained_mode);
+      start_pack_partitions({"recovery"}, "recovery_only", both_slots, auto_fix_avb, chained_mode);
       break;
     default:
       start_pack_partitions({"boot"}, "boot_kernel", both_slots, auto_fix_avb, chained_mode);

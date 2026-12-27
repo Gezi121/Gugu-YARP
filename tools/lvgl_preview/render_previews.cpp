@@ -287,6 +287,8 @@ int main(int argc, char** argv) {
     opt.detected_kmi = "android15-6.6";
     opt.selected_repo = 1;
     opt.selected_mirror = 1;
+    opt.source_mode = 1;
+    opt.custom_image_path = "/sdcard/Download/stock_init_boot.img";
     opt.chained_mode = false;
     opt.status_text = "已就绪：SukiSU-Nova v3.0.0（匹配 android15-6.6 独立 LKM + ksud）";
     opt.repos = {

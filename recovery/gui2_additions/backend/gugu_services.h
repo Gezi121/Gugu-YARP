@@ -69,7 +69,8 @@ class gugu_services {
   std::vector<gui2_pages::gugu_patch_repo_row> patch_repos() const;
   std::string detected_kmi() const;
   void start_check_latest(int repo_idx, int mirror_idx);
-  void start_patch_and_sign(int repo_idx, int mirror_idx, bool chained_mode);
+  void start_patch_and_sign(int repo_idx, int mirror_idx, bool chained_mode,
+                            const std::string& custom_source_image = "");
   std::string patch_status(bool* is_err) const;
   std::vector<std::string> patch_logs() const;
 

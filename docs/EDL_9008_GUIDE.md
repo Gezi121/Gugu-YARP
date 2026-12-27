@@ -27,7 +27,7 @@
   - **一键制作 `boot` 内核包**：导出当前槽位 `boot` 并校验链式 AVB；
   - **一键制作 `init_boot + vbmeta` 包**：导出 `init_boot` 与 `vbmeta` 并校验 AVB；
   - **一键制作完整引导包（5 分区）**：一次性打包 `boot + init_boot + vendor_boot + dtbo + vbmeta`；
-  - **一键制作 `recovery + vbmeta` 包**：导出当前 Recovery 与 `vbmeta`。
+  - **一键制作 `recovery` 卡刷包**：独立导出当前槽位 `recovery` 并校验链式 AVB（无需打包 `vbmeta`）。
 - **自由多选分区**：支持按需勾选 `boot` / `init_boot` / `vendor_boot` / `dtbo` / `recovery` / `vbmeta` / `vbmeta_system` / `odm` / `system_ext`；永久屏蔽 `devinfo`、`persist`、`spunvm`、`userdata` 等隐私/SN 分区防止误打包泄露。
 - **打包前强制 AVB 签名校验**：若检测到所选分区存在未签名、签名损坏或与 `vbmeta` 哈希不匹配的情况，页面立即弹出红色 **「[签名异常提醒]」** 并在 `GUGU_PACK_INFO.txt` 写明风险；亦可选开「签名异常时自动 AVB 重签修复」自动修正并同步 `vbmeta` 后再打包。
 

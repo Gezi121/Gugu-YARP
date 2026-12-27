@@ -26,10 +26,10 @@
   - 支持 **一键转为 ZIP64 STORE 无压缩标准卡刷包**（突破 4 GiB 限制，全速打包 `super.img`，提供默认关闭的「替换包内 recovery 为本机 Gugu-YARP」选项）及 **免转换流式直刷**（内置 Android Sparse `0xED26FF3A` 流式解码器，反向默认开启「保护不刷包内 rec + 刷后卡槽 SHA-256 校验」，并支持可选「刷后自动重刷巩固一遍 Gugu-YARP」双保险）；
   - 永久硬锁定跳过 `PrimaryGPT`/`BackupGPT`/`devinfo`/`persist`/`spunvm`/`userdata` 防变砖丢码，默认跳过底层固件保护防回滚熔断，并自动联动 `gugu_avb` 防爆红签名与 A17/358 迁移。
 - **独立「制作分区卡刷包」页面**：
-  - 提供 **「一键制作 `boot` 内核包」**、**「一键制作 `init_boot + vbmeta` 包」**、**「一键制作完整引导包（5 分区）」**、**「一键制作 `recovery + vbmeta` 包」** 快捷按钮及自由多选分区，永久屏蔽 `devinfo`/`persist` 防泄露 SN，打包前强制执行 AVB 签名校验并在签名异常时高亮提醒（支持可选自动修复重签）。
+  - 提供 **「一键制作 `boot` 内核包」**、**「一键制作 `init_boot + vbmeta` 包」**、**「一键制作完整引导包（5 分区）」**、**「一键制作 `recovery` 卡刷包（独立链式分区）」** 快捷按钮及自由多选分区，永久屏蔽 `devinfo`/`persist` 防泄露 SN，打包前强制执行 AVB 签名校验并在签名异常时高亮提醒（支持可选自动修复重签）。
 - **Recovery 完整 Wi-Fi（高通 Peach v2）+ GitHub 一键修补签名 (`gugu_patcher`)**：
   - 适配 Y700 四代 `qca_cld3_peach_v2` + `qrtr-ns` + `cnss-daemon` + `wpa_supplicant` + `dhcpcd` + 独立 RFC 1035 UDP DNS 解析器；
-  - 直接联网拉取 **KernelSU**、**SukiSU-Nova**、**BakaSU**、**KernelSU-Next**、**AnyKernel3**、**APatch** 最新 Release（支持 GitHub 直连 / `gh-proxy.org` / `ghfast.top`），自动识别 KMI → 备份 → 修补 → AVB 签名 → 刷入。
+  - 直接联网拉取 **KernelSU**、**SukiSU-Nova**、**BakaSU**、**KernelSU-Next**、**AnyKernel3**、**APatch** 最新 Release（支持 GitHub 直连 / `gh-proxy.org` / `ghfast.top`），支持切换 **「本机当前分区提取」**（自动备份 → 修补 → AVB 签名 → 刷入）与 **「自选本地镜像 (.img)」**（浏览选择任意本地/U 盘 `.img` → 修补并完成 AVB 签名 → 导出至 `/sdcard/Gugu-YARP/patched/` 不覆盖本机槽位）。
 - **Y700 序列号检测、备份与原地自救 (`gugu_sn`)**：
   - 实时检测本机 `devinfo` 与 `/mnt/vendor/persist/.sn.bin` 一致性，支持 SHA-256 备份还原、普通版 / 白金独角兽版切换、随机 / 自定义 `HA` 后 6 位原地安全修复（不破坏 BL 标志与 SPU/Wi-Fi 校准）；
   - 点击 **「一键自救写入本机」** 时默认弹出带 **红感叹号警示 + 3 秒倒计时防误触确认弹窗**，写入前自动备份当前原机序列号至 `/sdcard/Download/Y700_SN_Backup/`，并在页面与弹窗醒目提示 **序列号变动后必须双清（清除 Cache + 格式化 Data）**。
@@ -58,6 +58,19 @@
 | Root 模块救砖管理（浅色丝瓷白） | 关于 Gugu-YARP（作者 / 交流群 / YARP 原作者鸣谢） | SN 高危写入红感叹号 3 秒确认弹窗 | 电池健康度与双电芯熔断自检 |
 | :---: | :---: | :---: | :---: |
 | ![Modules](screenshots/08_modules_rescue_light.png) | ![About](screenshots/10_about_dark.png) | ![SN Confirm](screenshots/11_sn_confirm_modal.png) | ![Battery Fuse](screenshots/12_battery_fuse_dark.png) |
+
+---
+
+## 默认启用 USB ADB 实时投屏与远程操控（`GuguCast`）
+
+**Gugu-YARP** 在 `libgui2` 底层原生内置了零依赖实时投屏与远控触控服务 **`GuguCast`**（默认开启、仅绑定本机回环 `127.0.0.1:27183`，无连接时零 CPU 开销，支持电脑端鼠标直接点击/拖动与按键远控，极大方便碎屏救砖与远程协助刷机）：
+
+![GuguCast USB ADB Screen Mirroring & Remote Control](screenshots/13_adb_cast_showcase.png)
+
+```bash
+# 平板进入 Gugu-YARP 并连接 USB 数据线后，在电脑端一键启动（仅需标准库 Python，零依赖）：
+python tools/gugu_cast_pc.py
+```
 
 ---
 

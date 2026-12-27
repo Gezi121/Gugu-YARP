@@ -27,6 +27,8 @@ struct gugu_patch_page_options {
   std::string detected_kmi;
   int selected_repo = 0;
   int selected_mirror = 0;  // 0=direct, 1=gh-proxy.org, 2=ghfast.top
+  int source_mode = 0;      // 0=device live partition, 1=custom local .img
+  std::string custom_image_path;
   bool chained_mode = false;
   bool busy = false;
   std::string status_text;
@@ -35,10 +37,13 @@ struct gugu_patch_page_options {
   std::vector<std::string> log_lines;
   const int* repo_indices = nullptr;
   const int* mirror_values = nullptr;
+  const int* source_values = nullptr;
   const int* mode_values = nullptr;
   lv_event_cb_t open_wifi_callback = nullptr;
   lv_event_cb_t repo_callback = nullptr;
   lv_event_cb_t mirror_callback = nullptr;
+  lv_event_cb_t source_mode_callback = nullptr;
+  lv_event_cb_t pick_custom_image_callback = nullptr;
   lv_event_cb_t mode_callback = nullptr;
   lv_event_cb_t check_latest_callback = nullptr;
   lv_event_cb_t run_patch_callback = nullptr;
