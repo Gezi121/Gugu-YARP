@@ -1,0 +1,53 @@
+cc_library_static {
+    name: "libgugu_edl",
+    recovery: true,
+    srcs: [
+        "gugu_edl.cpp",
+    ],
+    export_include_dirs: ["."],
+    include_dirs: [
+        "bootable/recovery/gugu_tools/gugu_avb",
+    ],
+    static_libs: [
+        "libgugu_avb",
+    ],
+    shared_libs: [
+        "libz",
+        "libcrypto",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Wno-error",
+        "-Wno-unused-parameter",
+        "-Wno-deprecated-declarations",
+        "-std=c++17",
+    ],
+}
+
+cc_binary {
+    name: "gugu_edl",
+    recovery: true,
+    srcs: [
+        "gugu_edl_cli.cpp",
+    ],
+    include_dirs: [
+        "bootable/recovery/gugu_tools/gugu_avb",
+    ],
+    static_libs: [
+        "libgugu_edl",
+        "libgugu_avb",
+    ],
+    shared_libs: [
+        "libz",
+        "libcrypto",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Wno-error",
+        "-Wno-unused-parameter",
+        "-Wno-deprecated-declarations",
+        "-std=c++17",
+    ],
+}

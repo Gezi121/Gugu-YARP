@@ -1,0 +1,14 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.rc text eol=lf
+*.mk text eol=lf
+*.bp text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.svg text eol=lf
+*.flags text eol=lf
+*.png binary
+*.img binary
+*.so binary
+*.bin binary

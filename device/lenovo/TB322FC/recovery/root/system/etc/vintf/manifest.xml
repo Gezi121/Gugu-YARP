@@ -1,0 +1,94 @@
+<!--
+    Recovery-side VINTF manifest.
+
+    IMPORTANT: in recovery, libvintf uses VintfObjectRecovery, which reads ONLY
+    /system/etc/vintf/manifest.xml plus /system/etc/vintf/manifest/*.xml.
+    /vendor/etc/vintf/ is NOT consulted in recovery - declaring HALs only there
+    makes servicemanager reject every AIDL HAL registration with
+    "Could not find ... in the VINTF manifest" (HALs then abort with SIGABRT).
+
+    Keep this list in sync with vendor/etc/vintf/manifest.xml (stock declares the
+    same HALs there for normal boot).
+-->
+<manifest version="8.0" type="device">
+    <hal format="aidl">
+        <name>android.hardware.gatekeeper</name>
+        <fqname>IGatekeeper/default</fqname>
+    </hal>
+
+    <!-- KeyMint: strongbox instance is the SPU/weaver-backed one -->
+    <hal format="aidl">
+        <name>android.hardware.security.keymint</name>
+        <version>3</version>
+        <fqname>IKeyMintDevice/strongbox</fqname>
+    </hal>
+    <hal format="aidl">
+        <name>android.hardware.security.keymint</name>
+        <version>3</version>
+        <fqname>IKeyMintDevice/default</fqname>
+    </hal>
+    <hal format="aidl">
+        <name>android.hardware.security.keymint</name>
+        <version>3</version>
+        <fqname>IRemotelyProvisionedComponent/strongbox</fqname>
+    </hal>
+    <hal format="aidl">
+        <name>android.hardware.security.keymint</name>
+        <version>3</version>
+        <fqname>IRemotelyProvisionedComponent/default</fqname>
+    </hal>
+    <hal format="aidl">
+        <name>android.hardware.security.secureclock</name>
+        <fqname>ISecureClock/default</fqname>
+    </hal>
+    <hal format="aidl">
+        <name>android.hardware.security.sharedsecret</name>
+        <fqname>ISharedSecret/default</fqname>
+    </hal>
+
+    <!-- Weaver (SPU) -->
+    <hal format="aidl">
+        <name>android.hardware.weaver</name>
+        <version>2</version>
+        <fqname>IWeaver/default</fqname>
+    </hal>
+
+    <!-- Qualcomm secure stack -->
+    <hal format="aidl">
+        <name>vendor.qti.hardware.spu</name>
+        <version>2</version>
+        <fqname>ISPUManager/default</fqname>
+    </hal>
+    <hal format="aidl">
+        <name>vendor.qti.hardware.qseecom</name>
+        <fqname>IQSEECom/default</fqname>
+    </hal>
+    <hal format="aidl">
+        <name>vendor.qti.hardware.secureprocessor.device</name>
+        <fqname>ISecureProcessor/qti-tee</fqname>
+        <fqname>ISecureProcessor/qti-tvm</fqname>
+    </hal>
+
+    <!-- Boot / health -->
+    <hal format="aidl">
+        <name>android.hardware.boot</name>
+        <fqname>IBootControl/default</fqname>
+    </hal>
+    <hal format="aidl">
+        <name>android.hardware.health</name>
+        <version>3</version>
+        <fqname>IHealth/default</fqname>
+    </hal>
+
+    <!-- Others -->
+    <hal format="aidl">
+        <name>android.hardware.secure_element</name>
+        <fqname>ISecureElement/SIM1</fqname>
+        <fqname>ISecureElement/SIM2</fqname>
+    </hal>
+    <hal format="aidl">
+        <name>android.hardware.vibrator</name>
+        <version>2</version>
+        <fqname>IVibrator/default</fqname>
+    </hal>
+</manifest>

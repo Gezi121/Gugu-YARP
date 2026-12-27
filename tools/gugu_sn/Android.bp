@@ -1,0 +1,41 @@
+cc_library_static {
+    name: "libgugu_sn",
+    recovery: true,
+    srcs: [
+        "gugu_sn.cpp",
+    ],
+    export_include_dirs: ["."],
+    shared_libs: [
+        "libcrypto",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Wno-error",
+        "-Wno-unused-parameter",
+        "-Wno-deprecated-declarations",
+        "-std=c++17",
+    ],
+}
+
+cc_binary {
+    name: "gugu_sn",
+    recovery: true,
+    srcs: [
+        "gugu_sn_cli.cpp",
+    ],
+    static_libs: [
+        "libgugu_sn",
+    ],
+    shared_libs: [
+        "libcrypto",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Wno-error",
+        "-Wno-unused-parameter",
+        "-Wno-deprecated-declarations",
+        "-std=c++17",
+    ],
+}

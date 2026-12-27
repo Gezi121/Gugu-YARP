@@ -1,0 +1,48 @@
+cc_library_static {
+    name: "libgugu_patcher",
+    recovery: true,
+    srcs: [
+        "gugu_http.cpp",
+        "gugu_patcher.cpp",
+    ],
+    export_include_dirs: ["."],
+    include_dirs: [
+        "bootable/recovery/gugu_tools/gugu_avb",
+    ],
+    static_libs: ["libgugu_avb"],
+    shared_libs: [
+        "libssl",
+        "libcrypto",
+    ],
+    cflags: [
+        "-std=c++17",
+        "-Wall",
+        "-Wno-error",
+        "-Wno-unused-parameter",
+        "-Wno-deprecated-declarations",
+    ],
+}
+
+cc_binary {
+    name: "gugu_patcher",
+    recovery: true,
+    srcs: ["gugu_patcher_cli.cpp"],
+    include_dirs: [
+        "bootable/recovery/gugu_tools/gugu_avb",
+    ],
+    static_libs: [
+        "libgugu_patcher",
+        "libgugu_avb",
+    ],
+    shared_libs: [
+        "libssl",
+        "libcrypto",
+    ],
+    cflags: [
+        "-std=c++17",
+        "-Wall",
+        "-Wno-error",
+        "-Wno-unused-parameter",
+        "-Wno-deprecated-declarations",
+    ],
+}

@@ -1,0 +1,11 @@
+* text=auto eol=lf
+
+# 预编译二进制：禁止任何行尾/编码转换，保持逐字节
+*.so binary
+*.bin binary
+*.ko binary
+*.img binary
+*.mbn binary
+*.dat binary
+recovery/root/vendor/bin/** binary
+recovery/root/vendor/lib64/** binary

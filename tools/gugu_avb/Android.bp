@@ -1,0 +1,29 @@
+cc_library_static {
+    name: "libgugu_avb",
+    recovery: true,
+    srcs: ["gugu_avb.cpp"],
+    export_include_dirs: ["."],
+    cflags: [
+        "-std=c++17",
+        "-Wall",
+        "-Wno-error",
+        "-Wno-unused-parameter",
+        "-Wno-deprecated-declarations",
+    ],
+    shared_libs: ["libcrypto"],
+}
+
+cc_binary {
+    name: "gugu_avb",
+    recovery: true,
+    srcs: ["gugu_avb_cli.cpp"],
+    static_libs: ["libgugu_avb"],
+    shared_libs: ["libcrypto"],
+    cflags: [
+        "-std=c++17",
+        "-Wall",
+        "-Wno-error",
+        "-Wno-unused-parameter",
+        "-Wno-deprecated-declarations",
+    ],
+}

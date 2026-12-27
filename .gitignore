@@ -1,0 +1,8 @@
+*_host
+*.o
+*.a
+dist/
+logs/
+.DS_Store
+__pycache__/
+*.pyc

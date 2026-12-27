@@ -1,0 +1,285 @@
+# Copyright (c) 2017-2018,2020-2021 The Linux Foundation. All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#     * Redistributions of source code must retain the above copyright
+#       notice, this list of conditions and the following disclaimer.
+#     * Redistributions in binary form must reproduce the above copyright
+#       notice, this list of conditions and the following disclaimer in the
+#       documentation and/or other materials provided with the distribution.
+#     * Neither the name of The Linux Foundation nor
+#       the names of its contributors may be used to endorse or promote
+#       products derived from this software without specific prior written
+#       permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+# LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# POSSIBILITY OF SUCH DAMAGE.
+#
+
+# ---------------------------------------------------------------------------
+# twrp-16.0 specifics (differences vs the OrangeFox tree this came from):
+#
+# 1) mkbootfs forces 0644 on ramdisk files that are not in the fs_config
+#    tables, so vendor binaries lose their exec bit and init fails with
+#    "cannot execv" in a restart loop. chmod at build time does not help;
+#    the bits must be restored by init itself in early-init.
+#
+# 2) firmware/persist/spunvm are mounted in "on fs", NOT in the
+#    twrp.modules.loaded trigger: the SSP firmware is fetched from
+#    /vendor/firmware_mnt by the spss remoteproc driver, so the mount must
+#    exist before module loading finishes or /dev/spcom shows up ~30 s late.
+#    The fox_spu_bringup script waits for /dev/spcom itself, so the whole SPU
+#    chain is started from "on fs" and overlaps with module loading. The
+#    twrp.modules.loaded / twrp.spu.fallback (20 s) triggers stay as safety
+#    nets; every start/mount they repeat is a no-op (EBUSY) for init.
+#
+# 3) The bootloader control block in /misc is cleared 30 s after start (not
+#    immediately): get_args() reads the BCB a few seconds after init, and an
+#    early clear races it - a "reboot fastboot" request then boots as a plain
+#    recovery. After 30 s the clear still prevents stale boot-recovery traps.
+# ---------------------------------------------------------------------------
+
+on early-init
+    # Default-on root USB ADB for instant remote debugging & GuguCast screen mirroring
+    setprop service.adb.root 1
+    setprop ro.adb.secure 0
+    setprop persist.sys.usb.config adb
+
+    # --- twrp-16.0: mkbootfs 0644 compensation (mode first, path second) ---
+    chmod 0755 /vendor/bin/qseecomd
+    chmod 0755 /vendor/bin/spdaemon
+    chmod 0755 /vendor/bin/sec_nvm
+    chmod 0755 /vendor/bin/hlosminkdaemon
+    chmod 0755 /vendor/bin/qrtr-ns
+    chmod 0755 /vendor/bin/cnss-daemon
+    chmod 0755 /system/bin/gugu_wifi_bringup.sh
+    chmod 0755 /system/bin/gugu_grab_logs.sh
+    chmod 0755 /vendor/bin/prepdecrypt.sh
+    chmod 0755 /vendor/bin/init.kernel.post_boot-sun_default_6_2.sh
+    chmod 0755 /vendor/bin/hw/android.hardware.boot-service.qti
+    chmod 0755 /vendor/bin/hw/android.hardware.gatekeeper-service-qti
+    chmod 0755 /vendor/bin/hw/android.hardware.gatekeeper-service-spu-qti
+    chmod 0755 /vendor/bin/hw/android.hardware.health-service.qti
+    chmod 0755 /vendor/bin/hw/android.hardware.security.keymint-service-qti
+    chmod 0755 /vendor/bin/hw/android.hardware.security.keymint-service-spu-qti
+    chmod 0755 /vendor/bin/hw/android.hardware.weaver-service-spu-qti
+     chmod 0755 /vendor/bin/hw/vendor.qti.hardware.vibrator.service
+ 
+     # --- dma_heap: qseecom/sec_nvm/keymint TA chain needs RW, not ueventd's 0444 ---
+     # Stock ueventd.rc creates /dev/dma_heap/qcom,* as 0444 system:system (read-only
+     # for normal Android users). qseecomd (user root per its rc) and sec_nvm open
+     # these heaps O_RDWR to allocate the TZ/SPU shared buffers; with 0444 every
+     # allocation fails (sec_nvm "Invalid m_ionHandle.fd -1", TZ app load ret 12),
+     # sp_keymaster never loads into the SPU, and every keymint TA call fails
+     # (keystore2 generate -> TRANSACTION_FAILED). That silently kills metadata
+     # decryption: fscrypt_mount_metadata_encrypted cannot export the wrapped key.
+     # Hot-verified on device: chmod 0660 + service-chain restart => "SP Apps were
+     # loaded successfully" and keystore_cli_v2 generate/delete succeed.
+     chmod 0660 /dev/dma_heap/qcom,qseecom
+     chmod 0660 /dev/dma_heap/qcom,qseecom-ta
+     chmod 0660 /dev/dma_heap/qcom,secure-sp-tz
+     chmod 0660 /dev/dma_heap/qcom,secure-sp-modem
+     chmod 0660 /dev/dma_heap/qcom,secure-pixel
+     chmod 0660 /dev/dma_heap/qcom,secure-non-pixel
+     chmod 0660 /dev/dma_heap/qcom,sp-hlos
+     chmod 0660 /dev/dma_heap/qcom,cma-secure-cdsp
+     chmod 0660 /dev/dma_heap/system
+     chmod 0660 /dev/dma_heap/system-uncached
+     chmod 0660 /dev/dma_heap/system-secure
+     chown system system /dev/dma_heap/qcom,qseecom
+     chown system system /dev/dma_heap/qcom,qseecom-ta
+     chown system system /dev/dma_heap/qcom,secure-sp-tz
+     chown system system /dev/dma_heap/qcom,secure-sp-modem
+     chown system system /dev/dma_heap/qcom,secure-pixel
+     chown system system /dev/dma_heap/qcom,secure-non-pixel
+     chown system system /dev/dma_heap/qcom,sp-hlos
+
+on early-fs
+    write /proc/sys/walt/sched_lib_name "recovery,Updater,updater,update_engine_sideload"
+    write /proc/sys/walt/sched_lib_mask_force 255
+
+service post-boot-script /system/bin/sh -c /vendor/bin/init.kernel.post_boot-sun_default_6_2.sh
+    user root
+    group root
+    oneshot
+    seclabel u:r:recovery:s0
+
+# SPU fallback trigger: force the SPU chain after 20s if modules.loaded never fires
+service fox_spu_fallback /system/bin/sh -c "sleep 20; setprop twrp.spu.fallback true"
+    user root
+    group root
+    oneshot
+    seclabel u:r:recovery:s0
+
+# Clear the bootloader control block in /misc on every recovery start, but
+# DELAYED: recovery reads its arguments (e.g. "recovery\n--fastboot\n" written
+# by "reboot fastboot") from the BCB in get_args() a few seconds after init
+# starts. Clearing it in "on fs" races that read and silently turns a fastbootd
+# request into a normal recovery boot. 30 s is well past get_args() and still
+# early enough to stop a stale command from re-entering recovery on the next
+# full reboot. Only the first 2048 bytes (command/status/recovery/stage) are
+# zeroed; the A/B slot suffix that follows is left untouched, matching AOSP
+# behaviour.
+service fox_clear_bcb /system/bin/sh -c "sleep 30; dd if=/dev/zero of=/dev/block/bootdevice/by-name/misc bs=2048 count=1 conv=notrunc 2>/dev/null; sync"
+     user root
+     group root
+     oneshot
+     seclabel u:r:recovery:s0
+
+# Sequenced SPU bring-up (see /system/bin/fox_spu_bringup.sh for the rationale)
+service fox_spu_bringup /system/bin/sh /system/bin/fox_spu_bringup.sh
+    user root
+    group root
+    oneshot
+    seclabel u:r:recovery:s0
+
+on init
+    setprop sys.usb.configfs 1
+    setprop prepdecrypt.setpatch true
+    start fox_spu_fallback
+
+on property:ro.boot.usbcontroller=*
+    setprop sys.usb.controller ${ro.boot.usbcontroller}
+    wait /sys/bus/platform/devices/${ro.boot.usb.dwc3_msm:-a600000.ssusb}/mode
+    write /sys/bus/platform/devices/${ro.boot.usb.dwc3_msm:-a600000.ssusb}/mode peripheral
+    wait /sys/class/udc/${ro.boot.usbcontroller} 1
+
+on fs
+     wait /dev/block/platform/soc/${ro.boot.bootdevice}
+     symlink /dev/block/platform/soc/${ro.boot.bootdevice} /dev/block/bootdevice
+     write /proc/sys/kernel/firmware_config/force_sysfs_fallback 1
+     # Mount firmware HERE, not in the twrp.modules.loaded trigger below. The
+     # SSP firmware (spss2.bXX) is loaded by the remoteproc/spss driver from
+     # /vendor/firmware_mnt; that load cannot start until this mount exists.
+     # The old C16 OrangeFox tree effectively did this early, which is why its
+     # /dev/spcom node appeared in seconds. Waiting for twrp.modules.loaded
+     # (TWRP insmods spcom.ko only after its UI init) delayed the firmware load
+     # by ~30 s and pushed every SPU/decrypt step behind it. Mounting at on-fs
+     # time lets the firmware load run in parallel with module loading; the
+     # bring-up script below still waits for /dev/spcom itself.
+     mkdir /firmware
+     # uid/gid/fmask matter: `system` runs sec_nvm and spdaemon, and they must
+     # read spu_rpmb.mbn / macch1p.sig from here. init's mount defaults to
+     # fmask=0077 (root only) on this kernel, which made both fail with EACCES
+     # and silently broke the whole SPU chain. These options match what the
+     # running system uses for /vendor/firmware_mnt.
+     mount vfat /dev/block/bootdevice/by-name/modem${ro.boot.slot_suffix} /firmware ro,uid=1000,gid=1000,fmask=0337,dmask=0227,shortname=lower
+     symlink /firmware /vendor/firmware_mnt
+     wait /firmware/image/adsp.mdt
+     # Load ADSP firmware for PMIC
+     wait /sys/kernel/boot_adsp/ssr
+     write /sys/kernel/boot_adsp/ssr 1
+     # persist/spunvm are SPU dependencies too; mount them here so sec_nvm never
+     # has to wait for the module property either. Idempotent: the trigger blocks
+     # below repeat the same mounts and init treats an already-mounted fs as EBUSY.
+     mkdir /persist 0771 system system
+     mkdir /mnt/vendor/persist 0660 system system
+     mkdir /mnt/vendor/spunvm 0660 system system
+     mount ext4 /dev/block/bootdevice/by-name/persist /persist
+     mount none /persist /mnt/vendor/persist bind
+     chown root system /mnt/vendor/persist
+     chmod 0771 /mnt/vendor/persist
+     restorecon_recursive /mnt/vendor/persist
+     mkdir /mnt/vendor/persist/secnvm 0770 system system
+     mkdir /mnt/vendor/persist/spudc 0770 system system
+     mkdir /mnt/vendor/persist/iar_db 0770 system system
+    # spunvm: spdaemon (UID 1000) writes its IAR database here.
+    # No "rw" here: init passes the option string straight to mount(2) and the
+    # vfat parser rejects an unknown "rw" token with EINVAL (dmesg:
+    # "mount vfat ... /mnt/vendor/spunvm rw,... failed: Invalid argument").
+    # vfat is mounted read-write by default anyway.
+    mount vfat /dev/block/bootdevice/by-name/spunvm /mnt/vendor/spunvm uid=1000,gid=1000,fmask=0007,dmask=0007
+     # dma_heap perms again: nodes are guaranteed to exist once the heaps are
+     # probed (early-init attempt above can race ueventd coldboot).
+     chmod 0660 /dev/dma_heap/qcom,qseecom
+     chmod 0660 /dev/dma_heap/qcom,qseecom-ta
+     chmod 0660 /dev/dma_heap/qcom,secure-sp-tz
+     chmod 0660 /dev/dma_heap/qcom,secure-sp-modem
+     chmod 0660 /dev/dma_heap/qcom,secure-pixel
+     chmod 0660 /dev/dma_heap/qcom,secure-non-pixel
+     chmod 0660 /dev/dma_heap/qcom,sp-hlos
+     chmod 0660 /dev/dma_heap/qcom,cma-secure-cdsp
+     chmod 0660 /dev/dma_heap/system
+     chmod 0660 /dev/dma_heap/system-uncached
+     chmod 0660 /dev/dma_heap/system-secure
+     chown system system /dev/dma_heap/qcom,qseecom
+     chown system system /dev/dma_heap/qcom,qseecom-ta
+     chown system system /dev/dma_heap/qcom,secure-sp-tz
+     chown system system /dev/dma_heap/qcom,secure-sp-modem
+     chown system system /dev/dma_heap/qcom,secure-pixel
+     chown system system /dev/dma_heap/qcom,secure-non-pixel
+     chown system system /dev/dma_heap/qcom,sp-hlos
+     # The script waits for /dev/spcom itself (created when spcom.ko is insmodded
+     # by TWRP), so starting it here is safe and overlaps with module loading.
+     start fox_spu_bringup
+     start fox_clear_bcb
+     setprop twrp.module.handler_done true
+
+# ---------------------------------------------------------------------------
+# SPU service chain (event chain proven on device with v9j:
+#   pil_called(0) -> nvm_ready(1) -> spu_ready(2)).
+# Never start vendor.qti.hardware.spu-service (the ISPUManager path): it races
+# spdaemon for SPU control and pil_called never completes.
+# ---------------------------------------------------------------------------
+
+# ---- primary trigger: TWRP kernel_module_loader loaded spcom.ko/spss_utils.ko ----
+on property:twrp.modules.loaded=true
+     # Mounts already done at on-fs time (EBUSY on repeat is harmless); only
+     # the service starts remain here.
+     #
+     # keymint is deliberately NOT started here. Both keymint HALs need the
+     # sp_keymaster TA, which only exists after spdaemon has loaded the SPU
+     # apps; started any earlier they die and init spends their restart budget.
+     # fox_spu_bringup.sh brings them up once the TA is proven alive and lets
+     # them register before TWRP re-runs its decrypt pass.
+     # v1.5 log: starting keymint here as well produced two stop/start rounds
+     # within 0.3 s and the decrypt landed inside that window - keystore2 got
+     # TRANSACTION_FAILED from keymint, vold reported VALUE_CORRUPTED (4).
+     start vendor.qti.vibrator
+     wait /sys/class/power_supply/battery
+
+     start vendor.qseecomd
+     start vendor.minkdaemon
+     start vendor.health-default
+     start vendor.boot-qti
+
+     # The SPU chain needs a strict order and retries, so it runs from a script:
+     #   sec_nvm -> wait for its spcom channels -> spdaemon (retry 3x) ->
+     #   keymint-spu / gatekeeper_spu / weaver
+     # Starting these directly here races persist and leaves spdaemon dead
+     # ("going to sleep for a day") with every weaver read blocking forever.
+     start fox_spu_bringup
+
+# ---- fallback trigger: same command list, init is idempotent ----
+on property:twrp.spu.fallback=true
+     # Mounts already done at on-fs time; just start the chain in case the
+     # modules.loaded property never fired. Idempotent repeats are harmless.
+     # keymint is left to fox_spu_bringup.sh (see the comment above).
+     start vendor.qti.vibrator
+     wait /sys/class/power_supply/battery
+
+     start vendor.qseecomd
+     start vendor.minkdaemon
+     start vendor.health-default
+     start vendor.boot-qti
+
+     # Same script trigger as above; init treats a repeated start of a running
+     # oneshot as a no-op.
+     start fox_spu_bringup
+
+on property:ro.crypto.state=encrypted && property:ro.boot.dynamic_partitions=true
+     start prepdecrypt.vendor
+
+on property:vendor.sys.listeners.registered=true
+     setprop sys.boot_completed 1
+     # ssgtzd rc is not shipped in our ramdisk; starting it only spams
+    # "service not found" every boot. Dropped (was in the stock tree).
