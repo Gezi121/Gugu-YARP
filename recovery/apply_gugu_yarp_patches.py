@@ -2880,8 +2880,20 @@ static void gugu_sn_sync_custom_input(void) {
 
 static void gugu_sn_input_focus_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || page_state.gugu_sn_input == nullptr) return;
-  page_state.gugu_sn_keyboard.open(page_layer, ui, page_state.gugu_sn_input,
-                                   keyboard_feedback_cb, nullptr, nullptr);
+  if (page_state.gugu_sn_keyboard.root() == nullptr) {
+    gui2_components::keyboard_options kb;
+    kb.parent = lv_layer_top();
+    kb.metrics = &ui;
+    kb.strings = &strings();
+    kb.textarea = page_state.gugu_sn_input;
+    kb.start_hidden = false;
+    kb.key_callback = keyboard_feedback_cb;
+    lv_obj_t* root = page_state.gugu_sn_keyboard.create(kb);
+    if (root != nullptr) lv_obj_set_align(root, LV_ALIGN_TOP_LEFT);
+  } else {
+    page_state.gugu_sn_keyboard.bind(page_state.gugu_sn_input);
+    page_state.gugu_sn_keyboard.show();
+  }
 }
 
 static void gugu_sn_export_cb(lv_event_t* event) {
@@ -2905,7 +2917,7 @@ static void gugu_sn_apply_cb(lv_event_t* event) {
   dopts.metrics = &ui;
   dopts.title = "高危操作确认：一键自救写入本机";
   dopts.body =
-      "即将把新序列号写入本机 devinfo 与 persist/.sn.bin 分区，请核对目标版本与 SN。\n"
+      "即将把新序列号写入本机 devinfo 与 persist/.sn.bin 分区，请核对目标版本与 SN。\\n"
       "注意：序列号变动后必须双清（清除 Cache + 格式化 Data）！";
   dopts.backup_note =
       "安全保障：写入前默认自动备份当前原机序列号至 /sdcard/Download/Y700_SN_Backup/（写入完成后请务必双清）";
@@ -3173,6 +3185,13 @@ static void show_home_page(page_transition transition) {
         "  runtime_status_font = nullptr;\n  runtime_brand_font = nullptr;\n  runtime_bold_font = nullptr;",
         "runtime_bold_font = nullptr;",
         "gui2.cpp clear runtime_bold_font",
+    )
+    replace_once(
+        g2,
+        "  page_state.backup_keyboard_widget.dismiss();",
+        "  page_state.backup_keyboard_widget.dismiss();\n  page_state.gugu_sn_keyboard.dismiss();\n  page_state.gugu_sn_input = nullptr;",
+        "page_state.gugu_sn_keyboard.dismiss();",
+        "gui2.cpp dismiss gugu_sn_keyboard on page reset",
     )
     replace_once(
         g2,
