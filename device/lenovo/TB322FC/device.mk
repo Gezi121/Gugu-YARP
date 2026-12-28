@@ -48,6 +48,6 @@ PRODUCT_PACKAGES += \
     gugu_scrcpy_app_process \
     gugu_screencap \
     gugu_input \
-    wpa_supplicant \
-    wpa_cli \
+    wpa_supplicant_recovery \
+    wpa_cli_recovery \
     dhcpcd

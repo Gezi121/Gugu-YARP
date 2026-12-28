@@ -119,9 +119,324 @@ std::string to_lower(std::string s) {
 }
 
 std::string basename_of(const std::string& p) {
-  auto pos = p.find_last_of('/');
+  auto pos = p.find_last_of("/\\");
   return (pos == std::string::npos) ? p : p.substr(pos + 1);
 }
+
+std::string strip_archive_ext(const std::string& name) {
+  std::string low = to_lower(name);
+  if (low.size() > 7 && low.substr(low.size() - 7) == ".tar.gz") return name.substr(0, name.size() - 7);
+  for (const char* ext : {".zip", ".7z", ".tgz", ".tar", ".rar"}) {
+    size_t elen = std::strlen(ext);
+    if (low.size() > elen && low.substr(low.size() - elen) == ext) {
+      return name.substr(0, name.size() - elen);
+    }
+  }
+  return name;
+}
+
+std::string sh_quote(const std::string& s) {
+  std::string out = "'";
+  for (char c : s) {
+    if (c == '\'') out += "'\\''";
+    else out.push_back(c);
+  }
+  out.push_back('\'');
+  return out;
+}
+
+std::string find_tool_bin(const std::vector<const char*>& candidates) {
+  for (const char* p : candidates) {
+    if (access(p, X_OK) == 0) return p;
+  }
+  return "";
+}
+
+std::string find_7za_bin() {
+  return find_tool_bin({"/system/bin/7za", "/sbin/7za", "/usr/bin/7za", "/usr/bin/7z"});
+}
+
+std::string find_tar_bin() {
+  return find_tool_bin({"/system/bin/tar", "/bin/tar", "/usr/bin/tar"});
+}
+
+bool is_tar_family_ext(const std::string& path) {
+  std::string low = to_lower(path);
+  return (low.size() > 7 && low.substr(low.size() - 7) == ".tar.gz") ||
+         (low.size() > 4 && low.substr(low.size() - 4) == ".tgz") ||
+         (low.size() > 4 && low.substr(low.size() - 4) == ".tar");
+}
+
+bool is_gzip_tar_ext(const std::string& path) {
+  std::string low = to_lower(path);
+  return (low.size() > 7 && low.substr(low.size() - 7) == ".tar.gz") ||
+         (low.size() > 4 && low.substr(low.size() - 4) == ".tgz");
+}
+
+void rm_rf_dir(const std::string& path) {
+  if (path.empty() || path == "/" || path == "/sdcard" || path == "/data" || path == "/tmp") return;
+  DIR* d = opendir(path.c_str());
+  if (!d) {
+    unlink(path.c_str());
+    return;
+  }
+  while (struct dirent* ent = readdir(d)) {
+    if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) continue;
+    std::string child = path + "/" + ent->d_name;
+    struct stat st{};
+    if (lstat(child.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      rm_rf_dir(child);
+    } else {
+      unlink(child.c_str());
+    }
+  }
+  closedir(d);
+  rmdir(path.c_str());
+}
+
+struct ArchiveMember {
+  std::string member_path;
+  uint64_t size = 0;
+};
+
+bool list_archive_entries(const std::string& archive_path,
+                          std::map<std::string, ArchiveMember>* by_lower_base,
+                          std::vector<std::string>* xml_members,
+                          bool* is_recovery_flashable_zip) {
+  by_lower_base->clear();
+  xml_members->clear();
+  *is_recovery_flashable_zip = false;
+
+  std::string cmd;
+  bool use_slt = false;
+  bool use_tar = is_tar_family_ext(archive_path);
+  if (use_tar) {
+    std::string tar = find_tar_bin();
+    if (tar.empty()) return false;
+    cmd = tar + (is_gzip_tar_ext(archive_path) ? " -tzvf " : " -tvf ") + sh_quote(archive_path) +
+          " 2>/dev/null";
+  } else {
+    std::string sz = find_7za_bin();
+    if (!sz.empty()) {
+      cmd = sz + " l -slt -- " + sh_quote(archive_path) + " 2>/dev/null";
+      use_slt = true;
+    } else if (to_lower(archive_path).size() > 4 &&
+               to_lower(archive_path).substr(archive_path.size() - 4) == ".zip") {
+      std::string uz = find_tool_bin({"/system/bin/unzip", "/usr/bin/unzip", "/bin/unzip"});
+      if (uz.empty()) return false;
+      cmd = uz + " -l " + sh_quote(archive_path) + " 2>/dev/null";
+    } else {
+      return false;
+    }
+  }
+
+  FILE* fp = popen(cmd.c_str(), "r");
+  if (!fp) return false;
+
+  auto record_member = [&](std::string rel_path, uint64_t sz) {
+    for (char& c : rel_path) {
+      if (c == '\\') c = '/';
+    }
+    while (rel_path.rfind("./", 0) == 0) rel_path.erase(0, 2);
+    if (rel_path.empty() || rel_path.back() == '/') return;
+    std::string low_full = to_lower(rel_path);
+    if (low_full == "meta-inf/com/google/android/update-binary" ||
+        low_full.find("/meta-inf/com/google/android/update-binary") != std::string::npos) {
+      *is_recovery_flashable_zip = true;
+    }
+    std::string base_l = to_lower(basename_of(rel_path));
+    if (base_l.rfind("rawprogram", 0) == 0 && base_l.size() > 4 &&
+        base_l.substr(base_l.size() - 4) == ".xml") {
+      xml_members->push_back(rel_path);
+    }
+    auto it = by_lower_base->find(base_l);
+    if (it == by_lower_base->end() || sz > it->second.size) {
+      (*by_lower_base)[base_l] = {rel_path, sz};
+    }
+  };
+
+  char buf[2048];
+  if (use_slt) {
+    bool in_entries = false;
+    std::string cur_path;
+    uint64_t cur_size = 0;
+    bool cur_is_dir = false;
+    auto flush_entry = [&]() {
+      if (!cur_path.empty() && !cur_is_dir) {
+        record_member(cur_path, cur_size);
+      }
+      cur_path.clear();
+      cur_size = 0;
+      cur_is_dir = false;
+    };
+    while (fgets(buf, sizeof(buf), fp)) {
+      std::string line(buf);
+      while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+      if (line == "----------") {
+        in_entries = true;
+        continue;
+      }
+      if (!in_entries) continue;
+      if (line.empty()) {
+        flush_entry();
+        continue;
+      }
+      if (line.rfind("Path = ", 0) == 0) {
+        cur_path = line.substr(7);
+      } else if (line.rfind("Size = ", 0) == 0) {
+        cur_size = std::strtoull(line.substr(7).c_str(), nullptr, 10);
+      } else if (line == "Folder = +") {
+        cur_is_dir = true;
+      }
+    }
+    flush_entry();
+  } else if (use_tar) {
+    while (fgets(buf, sizeof(buf), fp)) {
+      std::string line(buf);
+      while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+      if (line.empty() || line[0] == 'd') continue;
+      // perms owner/group size date time path...
+      std::istringstream iss(line);
+      std::string perms, owner, sz_tok, d1, d2;
+      if (!(iss >> perms >> owner >> sz_tok >> d1 >> d2)) continue;
+      std::string rest;
+      std::getline(iss, rest);
+      size_t p = rest.find_first_not_of(" \t");
+      if (p == std::string::npos) continue;
+      record_member(rest.substr(p), std::strtoull(sz_tok.c_str(), nullptr, 10));
+    }
+  } else {
+    // unzip -l fallback: "  12345  2026-01-01 00:00   path/file"
+    while (fgets(buf, sizeof(buf), fp)) {
+      std::string line(buf);
+      while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+      std::istringstream iss(line);
+      uint64_t sz = 0;
+      std::string dt, tm;
+      if (!(iss >> sz >> dt >> tm)) continue;
+      if (dt.find('-') == std::string::npos && dt.find('/') == std::string::npos) continue;
+      std::string rest;
+      std::getline(iss, rest);
+      size_t p = rest.find_first_not_of(" \t");
+      if (p == std::string::npos) continue;
+      record_member(rest.substr(p), sz);
+    }
+  }
+  int rc = pclose(fp);
+  return WIFEXITED(rc) && WEXITSTATUS(rc) == 0 && !by_lower_base->empty();
+}
+
+std::string find_rawprogram_dir_recursive(const std::string& root, int depth = 0) {
+  if (depth > 3) return "";
+  DIR* d = opendir(root.c_str());
+  if (!d) return "";
+  std::vector<std::string> subdirs;
+  bool has_xml = false;
+  while (struct dirent* ent = readdir(d)) {
+    if (ent->d_name[0] == '.') continue;
+    std::string n = ent->d_name;
+    std::string nl = to_lower(n);
+    if (nl.rfind("rawprogram", 0) == 0 && nl.size() > 4 && nl.substr(nl.size() - 4) == ".xml") {
+      has_xml = true;
+      break;
+    }
+    std::string full = root + "/" + n;
+    struct stat st{};
+    if (stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      subdirs.push_back(std::move(full));
+    }
+  }
+  closedir(d);
+  if (has_xml) return root;
+  std::sort(subdirs.begin(), subdirs.end());
+  for (const auto& sd : subdirs) {
+    std::string found = find_rawprogram_dir_recursive(sd, depth + 1);
+    if (!found.empty()) return found;
+  }
+  return "";
+}
+
+struct ExtractedArchiveGuard {
+  std::string temp_root;
+  std::string unpacked_dir;
+  bool active = false;
+
+  ~ExtractedArchiveGuard() {
+    if (active && !temp_root.empty()) {
+      rm_rf_dir(temp_root);
+    }
+  }
+
+  bool extract(const std::string& archive_path, const std::string& fallback_work_dir,
+               const std::function<void(const std::string&)>& log_cb, std::string* err) {
+    std::string base_stage;
+    if (access("/data/media/0", W_OK) == 0) {
+      mkdir_p("/data/media/0/Gugu-YARP");
+      base_stage = "/data/media/0/Gugu-YARP/.edl_extract_" + std::to_string(getpid());
+    } else {
+      mkdir_p(fallback_work_dir);
+      base_stage = fallback_work_dir + "/extracted_" + std::to_string(getpid());
+    }
+    rm_rf_dir(base_stage);
+    mkdir_p(base_stage);
+    temp_root = base_stage;
+    active = true;
+
+    emit_log(log_cb, "[9008 解压] 检测到未解压 9008 压缩包，正在自动解压至临时目录: " + base_stage);
+    std::string cmd;
+    if (is_tar_family_ext(archive_path)) {
+      std::string tar = find_tar_bin();
+      if (tar.empty()) {
+        if (err) *err = "未找到 tar 解压工具";
+        return false;
+      }
+      cmd = tar + (is_gzip_tar_ext(archive_path) ? " -xzf " : " -xf ") + sh_quote(archive_path) +
+            " -C " + sh_quote(base_stage) + " 2>&1";
+    } else {
+      std::string sz = find_7za_bin();
+      if (!sz.empty()) {
+        cmd = sz + " x -y -o" + sh_quote(base_stage) + " -- " + sh_quote(archive_path) + " 2>&1";
+      } else if (to_lower(archive_path).size() > 4 &&
+                 to_lower(archive_path).substr(archive_path.size() - 4) == ".zip") {
+        std::string uz = find_tool_bin({"/system/bin/unzip", "/usr/bin/unzip", "/bin/unzip"});
+        if (uz.empty()) {
+          if (err) *err = "未找到 7za 或 unzip 解压工具";
+          return false;
+        }
+        cmd = uz + " -o -q " + sh_quote(archive_path) + " -d " + sh_quote(base_stage) + " 2>&1";
+      } else {
+        if (err) *err = "未找到 7za 解压工具，无法解压该格式";
+        return false;
+      }
+    }
+
+    FILE* fp = popen(cmd.c_str(), "r");
+    if (!fp) {
+      if (err) *err = "启动解压进程失败";
+      return false;
+    }
+    char line[512];
+    std::string last_line;
+    while (fgets(line, sizeof(line), fp)) {
+      std::string s(line);
+      while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+      if (!s.empty()) last_line = s;
+    }
+    int rc = pclose(fp);
+    if (!WIFEXITED(rc) || WEXITSTATUS(rc) != 0) {
+      if (err) *err = "解压 9008 压缩包失败: " + last_line;
+      return false;
+    }
+
+    unpacked_dir = find_rawprogram_dir_recursive(base_stage);
+    if (unpacked_dir.empty()) {
+      if (err) *err = "解压完成但包内未找到 rawprogram*.xml";
+      return false;
+    }
+    emit_log(log_cb, "[9008 解压] 解压完成，定位包目录: " + unpacked_dir);
+    return true;
+  }
+};
 
 std::string xml_attr(const std::string& tag, const std::string& key) {
   std::string needle = key + "=\"";
@@ -468,6 +783,16 @@ const char* category_name(PartCategory c) {
   return "UNKNOWN";
 }
 
+bool is_supported_archive_ext(const std::string& path) {
+  std::string low = to_lower(path);
+  if (low.size() > 7 && low.substr(low.size() - 7) == ".tar.gz") return true;
+  for (const char* ext : {".zip", ".7z", ".tgz", ".tar", ".rar"}) {
+    size_t elen = std::strlen(ext);
+    if (low.size() > elen && low.substr(low.size() - elen) == ext) return true;
+  }
+  return false;
+}
+
 bool is_android_sparse_file(const std::string& path) {
   int fd = open(path.c_str(), O_RDONLY);
   if (fd < 0) return false;
@@ -629,9 +954,162 @@ EdlPackageInfo inspect_package(const std::string& source_path) {
     return info;
   }
 
+  // Allow passing rawprogram*.xml directly -> inspect its parent directory
+  if (S_ISREG(st.st_mode)) {
+    std::string base_l = to_lower(basename_of(source_path));
+    if (base_l.rfind("rawprogram", 0) == 0 && base_l.size() > 4 &&
+        base_l.substr(base_l.size() - 4) == ".xml") {
+      auto slash = source_path.find_last_of('/');
+      if (slash != std::string::npos) {
+        return inspect_package(source_path.substr(0, slash));
+      }
+    }
+    if (is_supported_archive_ext(source_path)) {
+      info.is_archive = true;
+      info.display_name = basename_of(source_path) + " [压缩包]";
+      std::map<std::string, ArchiveMember> members;
+      std::vector<std::string> xml_members;
+      bool is_flashable_zip = false;
+      if (!list_archive_entries(source_path, &members, &xml_members, &is_flashable_zip)) {
+        info.error = "无法读取压缩包目录: " + source_path;
+        return info;
+      }
+      if (is_flashable_zip) {
+        info.error = "这是标准卡刷 ZIP，非 9008 线刷包";
+        return info;
+      }
+      if (xml_members.empty()) {
+        info.error = "压缩包内未找到 rawprogram*.xml: " + source_path;
+        return info;
+      }
+
+      // Extract ONLY the tiny rawprogram*.xml files (~50 KiB) for fast zero-waste inspection!
+      static int s_insp_seq = 0;
+      std::string tmp_dir =
+          "/tmp/gugu_edl_insp_" + std::to_string(getpid()) + "_" + std::to_string(++s_insp_seq);
+      rm_rf_dir(tmp_dir);
+      mkdir_p(tmp_dir);
+
+      std::string cmd;
+      if (is_tar_family_ext(source_path)) {
+        std::string tar = find_tar_bin();
+        cmd = tar + (is_gzip_tar_ext(source_path) ? " -xzf " : " -xf ") + sh_quote(source_path) +
+              " -C " + sh_quote(tmp_dir);
+        for (const auto& xm : xml_members) cmd += " " + sh_quote(xm);
+        cmd += " >/dev/null 2>&1";
+      } else {
+        std::string sz = find_7za_bin();
+        if (!sz.empty()) {
+          cmd = sz + " e -y -o" + sh_quote(tmp_dir) + " -- " + sh_quote(source_path);
+          for (const auto& xm : xml_members) cmd += " " + sh_quote(xm);
+          cmd += " >/dev/null 2>&1";
+        } else {
+          std::string uz = find_tool_bin({"/system/bin/unzip", "/usr/bin/unzip", "/bin/unzip"});
+          cmd = uz + " -o -j -q " + sh_quote(source_path);
+          for (const auto& xm : xml_members) cmd += " " + sh_quote(xm);
+          cmd += " -d " + sh_quote(tmp_dir) + " >/dev/null 2>&1";
+        }
+      }
+      if (std::system(cmd.c_str()) != 0) {}
+
+      std::string xml_root = find_rawprogram_dir_recursive(tmp_dir);
+      if (xml_root.empty()) xml_root = tmp_dir;
+
+      std::vector<std::string> extracted_xmls;
+      DIR* xd = opendir(xml_root.c_str());
+      if (xd) {
+        while (struct dirent* ent = readdir(xd)) {
+          std::string n = ent->d_name;
+          std::string nl = to_lower(n);
+          if (nl.rfind("rawprogram", 0) == 0 && nl.size() > 4 &&
+              nl.substr(nl.size() - 4) == ".xml") {
+            extracted_xmls.push_back(xml_root + "/" + n);
+            info.xml_files.push_back(n);
+          }
+        }
+        closedir(xd);
+      }
+      std::sort(extracted_xmls.begin(), extracted_xmls.end());
+      std::sort(info.xml_files.begin(), info.xml_files.end());
+
+      std::map<std::string, uint64_t> label_base_sector;
+      std::set<std::string> seen_base_file;
+      for (const auto& xml_path : extracted_xmls) {
+        std::ifstream f(xml_path);
+        std::string line;
+        while (std::getline(f, line)) {
+          if (line.find("<program ") == std::string::npos) continue;
+          std::string label = xml_attr(line, "label");
+          std::string fname = xml_attr(line, "filename");
+          if (label.empty() || fname.empty()) continue;
+
+          std::string lbl_l = to_lower(label);
+          std::string base = lbl_l;
+          bool slotted = false;
+          if (base.size() > 2 &&
+              (base.substr(base.size() - 2) == "_a" || base.substr(base.size() - 2) == "_b")) {
+            slotted = true;
+            base.resize(base.size() - 2);
+          }
+          std::string dedup_key = base + "|" + fname;
+          if (seen_base_file.count(dedup_key)) continue;
+          seen_base_file.insert(dedup_key);
+
+          EdlPartEntry e;
+          e.label = label;
+          e.base_name = base;
+          e.filename = fname;
+          e.slotted = slotted;
+          e.lun = static_cast<uint32_t>(
+              std::strtoul(xml_attr(line, "physical_partition_number").c_str(), nullptr, 10));
+          uint32_t sec_sz = static_cast<uint32_t>(
+              std::strtoul(xml_attr(line, "SECTOR_SIZE_IN_BYTES").c_str(), nullptr, 10));
+          e.sector_size = sec_sz > 0 ? sec_sz : 4096;
+          e.start_sector = std::strtoull(xml_attr(line, "start_sector").c_str(), nullptr, 10);
+          e.num_sectors =
+              std::strtoull(xml_attr(line, "num_partition_sectors").c_str(), nullptr, 10);
+          e.xml_sparse = (to_lower(xml_attr(line, "sparse")) == "true");
+          e.is_sparse = e.xml_sparse;
+          e.category = classify_partition(base, to_lower(fname));
+
+          if (!label_base_sector.count(lbl_l)) label_base_sector[lbl_l] = e.start_sector;
+          if (e.start_sector >= label_base_sector[lbl_l]) {
+            e.part_offset_bytes = (e.start_sector - label_base_sector[lbl_l]) * e.sector_size;
+          }
+
+          auto mit = members.find(to_lower(basename_of(fname)));
+          if (mit != members.end() && mit->second.size > 0) {
+            e.file_exists = true;
+            e.file_size = mit->second.size;
+            e.full_path = mit->second.member_path;
+          }
+
+          if (e.category == PartCategory::PROTECTED) {
+            ++info.skipped_protected;
+          } else if (e.category == PartCategory::CORE_ROM && e.file_exists) {
+            ++info.core_count;
+            info.total_core_bytes += e.file_size;
+          } else if (e.category == PartCategory::FIRMWARE && e.file_exists) {
+            ++info.firmware_count;
+            info.total_fw_bytes += e.file_size;
+          }
+          info.entries.push_back(std::move(e));
+        }
+      }
+      rm_rf_dir(tmp_dir);
+      info.valid = (info.core_count > 0 || info.firmware_count > 0);
+      if (!info.valid) {
+        info.error = "已读取压缩包内 rawprogram*.xml，但未匹配到有效分区镜像文件";
+      }
+      return info;
+    }
+    info.error = "不支持的文件类型（请选择 9008 目录、rawprogram*.xml 或 .zip/.7z/.tar.gz 压缩包）";
+    return info;
+  }
+
   std::string dir_path = source_path;
   if (!S_ISDIR(st.st_mode)) {
-    info.error = "Extract 9008 archive first or pass directory containing rawprogram*.xml";
+    info.error = "请传入 9008 目录、rawprogram*.xml 或未解压的 .zip/.7z/.tar.gz 压缩包";
     return info;
   }
 
@@ -743,6 +1221,21 @@ std::vector<EdlPackageInfo> scan_9008_packages(const std::vector<std::string>& s
     }
   };
 
+  auto try_archive = [&](const std::string& p) {
+    if (visited.count(p) || !is_supported_archive_ext(p)) return;
+    visited.insert(p);
+    // Avoid slow sequential decompression on arbitrary non-9008 .tar.gz archives during auto-scan
+    if (is_gzip_tar_ext(p)) {
+      std::string low = to_lower(basename_of(p));
+      if (low.find("9008") == std::string::npos && low.find("edl") == std::string::npos &&
+          low.find("tb322") == std::string::npos && low.find("qfil") == std::string::npos) {
+        return;
+      }
+    }
+    auto pkg = inspect_package(p);
+    if (pkg.valid) found.push_back(std::move(pkg));
+  };
+
   for (const auto& root : search_roots) {
     try_dir(root);
     DIR* d = opendir(root.c_str());
@@ -751,8 +1244,11 @@ std::vector<EdlPackageInfo> scan_9008_packages(const std::vector<std::string>& s
       if (ent->d_name[0] == '.') continue;
       std::string child = root + "/" + ent->d_name;
       struct stat st{};
-      if (stat(child.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      if (stat(child.c_str(), &st) != 0) continue;
+      if (S_ISDIR(st.st_mode)) {
         try_dir(child);
+      } else if (S_ISREG(st.st_mode) && st.st_size >= 4096) {
+        try_archive(child);
       }
     }
     closedir(d);
@@ -762,7 +1258,21 @@ std::vector<EdlPackageInfo> scan_9008_packages(const std::vector<std::string>& s
 
 EdlResult convert_to_flashable_zip(const std::string& source_path, const ConvertOptions& opts) {
   EdlResult res;
-  auto pkg = inspect_package(source_path);
+  std::string effective_source = source_path;
+  std::string display_stem = strip_archive_ext(basename_of(source_path));
+  ExtractedArchiveGuard arch_guard;
+  struct stat sst{};
+  if (stat(source_path.c_str(), &sst) == 0 && S_ISREG(sst.st_mode) &&
+      is_supported_archive_ext(source_path)) {
+    std::string ex_err;
+    if (!arch_guard.extract(source_path, opts.work_dir, opts.log_cb, &ex_err)) {
+      res.message = ex_err;
+      return res;
+    }
+    effective_source = arch_guard.unpacked_dir;
+  }
+
+  auto pkg = inspect_package(effective_source);
   if (!pkg.valid) {
     res.message = pkg.error;
     return res;
@@ -772,7 +1282,7 @@ EdlResult convert_to_flashable_zip(const std::string& source_path, const Convert
   std::string out_zip = opts.output_zip_path;
   if (out_zip.empty()) {
     mkdir_p("/sdcard/Gugu-YARP/converted");
-    out_zip = "/sdcard/Gugu-YARP/converted/" + pkg.display_name + "_GuguYARP_flashable.zip";
+    out_zip = "/sdcard/Gugu-YARP/converted/" + display_stem + "_GuguYARP_flashable.zip";
   }
 
   // Filter selected partitions
@@ -942,7 +1452,20 @@ EdlResult convert_to_flashable_zip(const std::string& source_path, const Convert
 
 EdlResult direct_flash_9008(const std::string& source_path, const DirectFlashOptions& opts) {
   EdlResult res;
-  auto pkg = inspect_package(source_path);
+  std::string effective_source = source_path;
+  ExtractedArchiveGuard arch_guard;
+  struct stat sst{};
+  if (stat(source_path.c_str(), &sst) == 0 && S_ISREG(sst.st_mode) &&
+      is_supported_archive_ext(source_path)) {
+    std::string ex_err;
+    if (!arch_guard.extract(source_path, opts.work_dir, opts.log_cb, &ex_err)) {
+      res.message = ex_err;
+      return res;
+    }
+    effective_source = arch_guard.unpacked_dir;
+  }
+
+  auto pkg = inspect_package(effective_source);
   if (!pkg.valid) {
     res.message = pkg.error;
     return res;

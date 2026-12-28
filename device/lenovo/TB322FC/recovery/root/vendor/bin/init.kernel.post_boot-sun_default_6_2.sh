@@ -124,13 +124,14 @@ if [ -d /proc/sys/walt ]; then
 	# Turn off scheduler boost at the end
 	echo 0 > /proc/sys/walt/sched_boost
 
-	# configure input boost settings
+	# configure input boost settings (snappy 1904x3040 LVGL recovery UI)
 	if [ $rev == "1.0" ] || [ $rev == "1.1" ]; then
-		echo 864000 0 0 0 0 0 0 0 > /proc/sys/walt/input_boost/input_boost_freq
+		echo 1536000 1536000 1536000 1536000 1536000 1536000 1958400 1958400 > /sys/devices/system/cpu/cpu_boost/input_boost_freq 2>/dev/null || true
+		echo 1536000 1536000 1536000 1536000 1536000 1536000 1958400 1958400 > /proc/sys/walt/input_boost/input_boost_freq 2>/dev/null || true
 	else
-		echo 864000 0 0 0 0 0 0 0 > /proc/sys/walt/input_boost/input_boost_freq
+		echo 1536000 1536000 1536000 1536000 1536000 1536000 1958400 1958400 > /proc/sys/walt/input_boost/input_boost_freq 2>/dev/null || true
 	fi
-	echo 100 > /proc/sys/walt/input_boost/input_boost_ms
+	echo 120 > /proc/sys/walt/input_boost/input_boost_ms
 
 	echo "walt" > /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
 	echo "walt" > /sys/devices/system/cpu/cpufreq/policy6/scaling_governor
@@ -160,14 +161,15 @@ else
 	echo 1 > /proc/sys/kernel/sched_pelt_multiplier
 fi
 
+# Keep responsive Recovery CPU floor for silky-smooth 1904x3040 LVGL rendering
 if [ $rev == "1.0" ] || [ $rev == "1.1" ]; then
-	echo 537600 > /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
-	echo 844800 > /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq
-	echo "0:537600 6:844800" > /data/vendor/perfd/default_scaling_min_freq
+	echo 1536000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
+	echo 1958400 > /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq
+	echo "0:1536000 6:1958400" > /data/vendor/perfd/default_scaling_min_freq 2>/dev/null || true
 else
-	echo 537600 > /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
-	echo 844800 > /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq
-	echo "0:537600 6:844800" > /data/vendor/perfd/default_scaling_min_freq
+	echo 1536000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
+	echo 1958400 > /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq
+	echo "0:1536000 6:1958400" > /data/vendor/perfd/default_scaling_min_freq 2>/dev/null || true
 fi
 
 # Reset the RT boost, which is 1024 (max) by default.

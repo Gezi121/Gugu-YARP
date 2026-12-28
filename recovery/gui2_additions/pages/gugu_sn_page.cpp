@@ -158,8 +158,10 @@ gugu_sn_page_view build_gugu_sn_page(const gugu_sn_page_options& options) {
   gui2_core::disable_scrolling(id_left);
 
   const lv_color_t st_color =
-      options.health_code == 0 ? metrics.success
-                               : (options.health_code == 1 ? metrics.warning : metrics.danger);
+      options.loading ? metrics.accent
+                      : (options.health_code == 0
+                             ? metrics.success
+                             : (options.health_code == 1 ? metrics.warning : metrics.danger));
   const int orb_sz = gui2_core::ui_px(96);
   lv_obj_t* orb = lv_obj_create(id_left);
   lv_obj_set_size(orb, orb_sz, orb_sz);
@@ -181,9 +183,12 @@ gugu_sn_page_view build_gugu_sn_page(const gugu_sn_page_options& options) {
   lv_obj_set_flex_flow(sn_col, LV_FLEX_FLOW_COLUMN);
   gui2_core::disable_scrolling(sn_col);
 
-  std::string big_sn = !options.devinfo_gsn.empty()
-                           ? options.devinfo_gsn
-                           : (!options.persist_gsn.empty() ? options.persist_gsn : "未检测到 SN");
+  std::string big_sn = options.loading
+                           ? "读取中..."
+                           : (!options.devinfo_gsn.empty()
+                                  ? options.devinfo_gsn
+                                  : (!options.persist_gsn.empty() ? options.persist_gsn
+                                                                  : "未检测到 SN"));
   lv_obj_t* sn_lbl = lv_label_create(sn_col);
   lv_label_set_text(sn_lbl, big_sn.c_str());
   lv_obj_set_style_text_color(sn_lbl, metrics.primary_text, LV_PART_MAIN);
@@ -203,8 +208,13 @@ gugu_sn_page_view build_gugu_sn_page(const gugu_sn_page_options& options) {
   lv_obj_set_style_pad_ver(status_pill, gui2_core::ui_px(10), LV_PART_MAIN);
   gui2_core::disable_scrolling(status_pill);
   lv_obj_t* stp = lv_label_create(status_pill);
-  lv_label_set_text(stp, options.health_code == 0 ? "双区一致 · 正常"
-                         : options.health_code == 1 ? "双区不一致" : "已丢失 · 需自救");
+  const char* pill_text =
+      options.loading
+          ? "读取中..."
+          : (options.health_code == 0
+                 ? (!options.persist_gsn.empty() ? "双区一致 · 正常" : "序列号正常")
+                 : (options.health_code == 1 ? "双区不一致" : "已丢失 · 需自救"));
+  lv_label_set_text(stp, pill_text);
   lv_obj_set_style_text_color(stp, st_color, LV_PART_MAIN);
   lv_obj_set_style_text_font(stp, metrics.status_font, LV_PART_MAIN);
 
@@ -228,8 +238,12 @@ gugu_sn_page_view build_gugu_sn_page(const gugu_sn_page_options& options) {
     lv_obj_set_style_text_color(l, c, LV_PART_MAIN);
     lv_obj_set_style_text_font(l, metrics.status_font, LV_PART_MAIN);
   };
+  std::string persist_state = !options.persist_gsn.empty()
+                                  ? options.persist_gsn
+                                  : (options.persist_healthy ? "分区正常（原厂无 .sn.bin）"
+                                                             : "缺失");
   add_hero_line("devinfo: " + (options.devinfo_gsn.empty() ? "缺失" : options.devinfo_gsn) +
-                    "   |   persist/.sn.bin: " + (options.persist_gsn.empty() ? "缺失" : options.persist_gsn),
+                    "   |   persist: " + persist_state,
                 metrics.primary_text);
   add_hero_line("PSN: " + (options.psn.empty() ? "无" : options.psn), metrics.secondary_text);
   std::string bak_line = std::string(strings.gugu_sn_backups_count) + ": " +

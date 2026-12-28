@@ -96,9 +96,29 @@ std::string resolve_block(const std::string& part, const std::string& suffix) {
   return "";
 }
 
+std::string detect_slot_suffix_once() {
+  // Fast zero-fork read from /proc/cmdline first!
+  std::ifstream cf("/proc/cmdline");
+  std::string line;
+  if (std::getline(cf, line)) {
+    const std::string key = "androidboot.slot_suffix=";
+    size_t pos = line.find(key);
+    if (pos != std::string::npos) {
+      pos += key.size();
+      size_t end = line.find_first_of(" \t\r\n", pos);
+      std::string s = line.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+      if (s == "_a" || s == "_b") return s;
+    }
+  }
+  std::string s = read_prop_value("ro.boot.slot_suffix");
+  if (s == "_a" || s == "_b") return s;
+  return "_a";
+}
+
 }  // namespace
 
 gugu_services::gugu_services() {
+  slot_suffix_ = detect_slot_suffix_once();
   for (const auto& e : gugu_patcher::repo_catalog()) {
     gui2_pages::gugu_patch_repo_row r;
     r.key = e.key;
@@ -114,6 +134,7 @@ gugu_services::~gugu_services() {
 }
 
 void gugu_services::stop() {
+  join_bg();
   join_worker();
 }
 
@@ -121,34 +142,105 @@ void gugu_services::join_worker() {
   if (worker_.joinable()) worker_.join();
 }
 
+void gugu_services::join_bg() {
+  if (bg_thread_.joinable()) bg_thread_.join();
+}
+
 bool gugu_services::poll_dirty() {
   return dirty_.exchange(false);
 }
 
+bool gugu_services::poll_home_dirty() {
+  return home_dirty_.exchange(false);
+}
+
 std::string gugu_services::active_slot_suffix() const {
-  std::string s = read_prop_value("ro.boot.slot_suffix");
-  if (s == "_a" || s == "_b") return s;
-  return "_a";
+  return slot_suffix_;
+}
+
+static constexpr uint32_t kBgPrewarm = 1u << 0;
+static constexpr uint32_t kBgAvb = 1u << 1;
+static constexpr uint32_t kBgSn = 1u << 2;
+static constexpr uint32_t kBgEdl = 1u << 3;
+static constexpr uint32_t kBgModules = 1u << 4;
+
+void gugu_services::schedule_bg_tasks(uint32_t mask) {
+  bg_pending_mask_.fetch_or(mask);
+  if (bg_busy_.exchange(true)) return;
+  join_bg();
+  bg_thread_ = std::thread([this]() {
+    while (true) {
+      uint32_t todo = bg_pending_mask_.exchange(0);
+      if (todo == 0) {
+        bg_busy_.store(false);
+        // Re-check once after clearing bg_busy_ to close any race window
+        if (bg_pending_mask_.load() != 0 && !bg_busy_.exchange(true)) continue;
+        break;
+      }
+      if (todo & kBgPrewarm) {
+        refresh_sn_status();
+        home_dirty_.store(true);
+        dirty_.store(true);
+        std::string boot_blk = resolve_block("boot", slot_suffix_);
+        std::string kmi = gugu_patcher::detect_kmi_from_boot(boot_blk);
+        if (!kmi.empty()) {
+          std::lock_guard<std::mutex> lk(mu_);
+          kmi_cache_ = std::move(kmi);
+        }
+        refresh_avb_status();
+        home_dirty_.store(true);
+        dirty_.store(true);
+        todo &= ~(kBgAvb | kBgSn);
+      }
+      if (todo & kBgAvb) {
+        refresh_avb_status();
+        home_dirty_.store(true);
+        dirty_.store(true);
+      }
+      if (todo & kBgSn) {
+        refresh_sn_status();
+        home_dirty_.store(true);
+        dirty_.store(true);
+      }
+      if (todo & kBgEdl) {
+        refresh_edl_packages();
+        {
+          std::lock_guard<std::mutex> lk(mu_);
+          edl_banner_err_ = false;
+          edl_banner_ =
+              edl_pkgs_.empty()
+                  ? "扫描完成：未发现 9008 线刷包（可点击上方「自选 9008 包 / 压缩包」手动选择）"
+                  : ("扫描完成：已识别 " + std::to_string(edl_pkgs_.size()) +
+                     " 个 9008 线刷包（支持目录与未解压压缩包）");
+        }
+        dirty_.store(true);
+      }
+      if (todo & kBgModules) {
+        refresh_modules();
+        dirty_.store(true);
+      }
+    }
+  });
+}
+
+void gugu_services::start_home_prewarm_async() {
+  if (prewarm_started_.exchange(true)) return;
+  schedule_bg_tasks(kBgPrewarm);
 }
 
 gugu_home_status gugu_services::home_status() const {
-  gugu_home_status st;
-  const std::string suf = active_slot_suffix();
-  st.slot = (suf == "_b") ? "B" : "A";
-  std::string warn;
-  st.avb_safe = check_active_slot_reboot_safe(&warn);
-  st.avb_pill = st.avb_safe ? "AVB: SAFE" : "AVB: RISK";
-
-  auto sn = gugu_sn::inspect_device();
-  st.sn_ok = (sn.health == gugu_sn::SnHealth::INTACT);
-  if (!sn.devinfo.gsn.empty()) {
-    st.sn_pill = "SN: " + sn.devinfo.gsn;
-  } else if (!sn.persist.gsn.empty()) {
-    st.sn_pill = "SN: " + sn.persist.gsn;
-  } else {
-    st.sn_pill = "SN: --";
+  // Strictly O(1) memory-only (< 0.01 ms) — NEVER stalls UI thread on Home or Back!
+  if (!prewarm_started_.load()) {
+    const_cast<gugu_services*>(this)->start_home_prewarm_async();
   }
-  st.kmi = detected_kmi();
+  gugu_home_status st;
+  st.slot = (slot_suffix_ == "_b") ? "B" : "A";
+  std::lock_guard<std::mutex> lk(mu_);
+  st.avb_safe = home_avb_safe_;
+  st.avb_pill = avb_loaded_ ? (home_avb_safe_ ? "AVB: SAFE" : "AVB: RISK") : "AVB: ...";
+  st.sn_ok = home_sn_ok_;
+  st.sn_pill = home_sn_pill_;
+  st.kmi = kmi_cache_;
   return st;
 }
 
@@ -255,13 +347,21 @@ bool gugu_services::check_active_slot_reboot_safe(std::string* out_warning) cons
   return true;
 }
 
+bool gugu_services::check_active_slot_reboot_safe_cached(std::string* out_warning) const {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (out_warning && !home_avb_safe_) *out_warning = home_avb_warning_;
+  return home_avb_safe_;
+}
+
 void gugu_services::refresh_avb_status() {
   const std::string suf = active_slot_suffix();
   const std::string vbm = resolve_block("vbmeta", suf);
   std::vector<gui2_pages::gugu_avb_part_row> rows;
+  bool reboot_safe = true;
+  std::string reboot_warn;
   for (const char* p : kAvbParts) {
     gui2_pages::gugu_avb_part_row row;
-    row.name = std::string(p) + (std::string(p) == "recovery" ? suf : suf);
+    row.name = std::string(p) + suf;
     std::string blk = resolve_block(p, suf);
     if (blk.empty()) {
       row.badge = "N/A";
@@ -283,6 +383,12 @@ void gugu_services::refresh_avb_status() {
                      pf.verdict == gugu_avb::PreflightVerdict::NEEDS_SIGN_NONCHAINED);
       row.badge = row.safe ? "SAFE" : (row.warning ? "SIGN" : "RISK");
       row.detail = pf.summary;
+      if (!row.safe && reboot_safe &&
+          (std::string(p) == "boot" || std::string(p) == "init_boot" ||
+           std::string(p) == "vendor_boot" || std::string(p) == "dtbo")) {
+        reboot_safe = false;
+        reboot_warn = std::string("AVB RED-STATE RISK on ") + p + suf + ": " + pf.summary;
+      }
     }
     rows.push_back(std::move(row));
   }
@@ -293,6 +399,19 @@ void gugu_services::refresh_avb_status() {
   avb_abl_summary_ = arb.abl.summary;
   avb_arb_summary_ = arb.summary;
   avb_a17_layout_ = arb.a17_358_vbmeta_system_layout;
+  home_avb_safe_ = reboot_safe;
+  home_avb_warning_ = std::move(reboot_warn);
+  avb_loaded_ = true;
+}
+
+bool gugu_services::avb_loaded() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return avb_loaded_;
+}
+
+void gugu_services::start_refresh_avb_async(bool force) {
+  if (!force && avb_loaded()) return;
+  schedule_bg_tasks(kBgAvb);
 }
 
 void gugu_services::start_migrate_a17_vbmeta() {
@@ -325,6 +444,7 @@ void gugu_services::start_migrate_a17_vbmeta() {
       avb_banner_ = msg;
     }
     refresh_avb_status();
+    home_dirty_.store(true);
     busy_.store(false);
     dirty_.store(true);
   });
@@ -371,6 +491,7 @@ void gugu_services::start_arb_sync_resign() {
       avb_banner_ = msg;
     }
     refresh_avb_status();
+    home_dirty_.store(true);
     busy_.store(false);
     dirty_.store(true);
   });
@@ -460,6 +581,7 @@ void gugu_services::start_resign_all_risky(bool chained_mode) {
                         : last_err;
     }
     refresh_avb_status();
+    home_dirty_.store(true);
     busy_.store(false);
     dirty_.store(true);
   });
@@ -482,8 +604,12 @@ std::vector<gui2_pages::gugu_patch_repo_row> gugu_services::patch_repos() const 
 }
 
 std::string gugu_services::detected_kmi() const {
-  std::string boot_blk = resolve_block("boot", active_slot_suffix());
-  return gugu_patcher::detect_kmi_from_boot(boot_blk);
+  // O(1) memory cache — NEVER synchronously reads 96 MiB boot_a on UI thread!
+  if (!prewarm_started_.load()) {
+    const_cast<gugu_services*>(this)->start_home_prewarm_async();
+  }
+  std::lock_guard<std::mutex> lk(mu_);
+  return kmi_cache_;
 }
 
 void gugu_services::push_patch_log(const std::string& line) {
@@ -575,6 +701,7 @@ void gugu_services::refresh_sn_status() {
   sn_health_summary_ = rep.summary;
   sn_devinfo_gsn_ = rep.devinfo.gsn;
   sn_persist_gsn_ = rep.persist.gsn;
+  sn_persist_healthy_ = rep.persist.partition_healthy;
   sn_psn_ = !rep.devinfo.psn.empty() ? rep.devinfo.psn : rep.persist.psn;
   sn_model_sku_ = rep.devinfo.model + (rep.devinfo.sku.empty() ? "" : " · " + rep.devinfo.sku);
   sn_backup_count_ = baks.size();
@@ -585,6 +712,25 @@ void gugu_services::refresh_sn_status() {
     sn_latest_backup_path_.clear();
     sn_latest_backup_name_.clear();
   }
+  home_sn_ok_ = (rep.health == gugu_sn::SnHealth::INTACT);
+  if (!rep.devinfo.gsn.empty()) {
+    home_sn_pill_ = "SN: " + rep.devinfo.gsn;
+  } else if (!rep.persist.gsn.empty()) {
+    home_sn_pill_ = "SN: " + rep.persist.gsn;
+  } else {
+    home_sn_pill_ = "SN: --";
+  }
+  sn_loaded_ = true;
+}
+
+bool gugu_services::sn_loaded() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return sn_loaded_;
+}
+
+void gugu_services::start_refresh_sn_async(bool force) {
+  if (!force && sn_loaded()) return;
+  schedule_bg_tasks(kBgSn);
 }
 
 void gugu_services::start_sn_backup() {
@@ -598,6 +744,7 @@ void gugu_services::start_sn_backup() {
       sn_banner_ = res.message;
     }
     refresh_sn_status();
+    home_dirty_.store(true);
     busy_.store(false);
     dirty_.store(true);
   });
@@ -623,6 +770,7 @@ void gugu_services::start_sn_restore_latest() {
       sn_banner_ = res.message;
     }
     refresh_sn_status();
+    home_dirty_.store(true);
     busy_.store(false);
     dirty_.store(true);
   });
@@ -646,6 +794,7 @@ void gugu_services::start_sn_generate(int edition, int gen_mode, const std::stri
       sn_banner_ = res.message;
     }
     refresh_sn_status();
+    home_dirty_.store(true);
     busy_.store(false);
     dirty_.store(true);
   });
@@ -653,10 +802,12 @@ void gugu_services::start_sn_generate(int edition, int gen_mode, const std::stri
 
 void gugu_services::fill_sn_page(gui2_pages::gugu_sn_page_options* out) const {
   std::lock_guard<std::mutex> lk(mu_);
+  out->loading = !sn_loaded_;
   out->health_code = sn_health_code_;
   out->health_summary = sn_health_summary_;
   out->devinfo_gsn = sn_devinfo_gsn_;
   out->persist_gsn = sn_persist_gsn_;
+  out->persist_healthy = sn_persist_healthy_;
   out->psn = sn_psn_;
   out->model_sku = sn_model_sku_;
   out->latest_backup_name = sn_latest_backup_name_;
@@ -694,6 +845,10 @@ void gugu_services::refresh_modules() {
             [](const auto& a, const auto& b) { return a.id < b.id; });
   std::lock_guard<std::mutex> lk(mu_);
   modules_ = std::move(list);
+}
+
+void gugu_services::start_refresh_modules_async() {
+  schedule_bg_tasks(kBgModules);
 }
 
 std::vector<gui2_pages::gugu_module_item> gugu_services::modules() const {
@@ -769,6 +924,22 @@ void gugu_services::refresh_edl_packages() {
   }
   std::lock_guard<std::mutex> lk(mu_);
   edl_pkgs_ = std::move(rows);
+  edl_loaded_ = true;
+}
+
+bool gugu_services::edl_loaded() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return edl_loaded_;
+}
+
+void gugu_services::start_refresh_edl_async(bool force) {
+  if (!force && edl_loaded()) return;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    edl_banner_err_ = false;
+    edl_banner_ = "正在后台扫描存储中的 9008 目录与压缩包 (.zip/.7z/.tar.gz)...";
+  }
+  schedule_bg_tasks(kBgEdl);
 }
 
 bool gugu_services::is_edl_9008_file(const std::string& path) const {
@@ -786,21 +957,27 @@ bool gugu_services::is_edl_9008_file(const std::string& path) const {
     auto pkg = gugu_edl::inspect_package(path);
     return pkg.valid;
   }
+  if (stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+      gugu_edl::is_supported_archive_ext(path)) {
+    auto pkg = gugu_edl::inspect_package(path);
+    return pkg.valid;
+  }
   return false;
 }
 
 bool gugu_services::select_custom_edl_path(const std::string& path, int* out_index) {
-  std::string dir = path;
+  std::string target = path;
   struct stat st {};
-  if (stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+  if (stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+      !gugu_edl::is_supported_archive_ext(path)) {
     auto slash = path.find_last_of('/');
-    if (slash != std::string::npos) dir = path.substr(0, slash);
+    if (slash != std::string::npos) target = path.substr(0, slash);
   }
-  auto pkg = gugu_edl::inspect_package(dir);
+  auto pkg = gugu_edl::inspect_package(target);
   if (!pkg.valid) {
     std::lock_guard<std::mutex> lk(mu_);
     edl_banner_err_ = true;
-    edl_banner_ = "未在所选位置发现有效 rawprogram*.xml：" + dir;
+    edl_banner_ = "所选目标不是有效 9008 包：" + (pkg.error.empty() ? target : pkg.error);
     return false;
   }
   gui2_pages::gugu_edl_pkg_row row;
@@ -1109,6 +1286,27 @@ void gugu_services::start_battery_read() {
   if (busy_.exchange(true)) return;
   join_worker();
   worker_ = std::thread([this]() {
+    // 0. If ADSP remoteproc0 is still offline in Recovery, boot it on-demand so /sys/class/power_supply/battery
+    //    and /sys/class/qcom-battery/* appear cleanly!
+    if (access("/sys/class/power_supply/battery/capacity", R_OK) != 0) {
+      std::string rstate;
+      if (read_sysfs_token("/sys/class/remoteproc/remoteproc0/state", &rstate) &&
+          rstate == "offline") {
+        int rfd = open("/sys/class/remoteproc/remoteproc0/state", O_WRONLY | O_CLOEXEC);
+        if (rfd >= 0) {
+          if (write(rfd, "start\n", 6) > 0) {}
+          close(rfd);
+          for (int w = 0; w < 25; ++w) {
+            if (access("/sys/class/qcom-battery/fg1_produce_date", R_OK) == 0 &&
+                access("/sys/class/power_supply/battery/capacity", R_OK) == 0) {
+              break;
+            }
+            usleep(100 * 1000);
+          }
+        }
+      }
+    }
+
     // 1. Safe general battery telemetry from /sys/class/power_supply/battery (ZERO Unseal!)
     int cap = -1, temp_t = -999, volt_raw = -1, curr_raw = 0, cycles = -1;
     int chg_full = -1, chg_design = -1, soh_sys = -1, usb = -1;

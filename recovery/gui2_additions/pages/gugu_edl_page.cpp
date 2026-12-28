@@ -147,40 +147,28 @@ void build_gugu_edl_page(const gugu_edl_page_options& options) {
     lv_obj_set_style_text_font(sl, metrics.status_font, LV_PART_MAIN);
   }
 
-  // Discovered 9008 packages list + Custom Picker button!
-  lv_obj_t* phead = lv_obj_create(body);
-  lv_obj_set_width(phead, metrics.content_width);
-  lv_obj_set_height(phead, LV_SIZE_CONTENT);
-  gui2_core::set_surface_style(phead, metrics.background, LV_OPA_TRANSP);
-  lv_obj_set_style_pad_all(phead, 0, LV_PART_MAIN);
-  lv_obj_set_style_pad_top(phead, gui2_core::ui_px(8), LV_PART_MAIN);
-  lv_obj_set_layout(phead, LV_LAYOUT_FLEX);
-  lv_obj_set_flex_flow(phead, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(phead, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER);
-  gui2_core::disable_scrolling(phead);
+  // Prominent Full-Width Primary Picker & Rescan Action Row (supports folders, XML & .zip/.7z/.tar.gz!)
+  {
+    lv_obj_t* prow = lv_obj_create(body);
+    lv_obj_set_size(prow, metrics.content_width, LV_SIZE_CONTENT);
+    gui2_core::set_surface_style(prow, metrics.background, LV_OPA_TRANSP);
+    lv_obj_set_style_pad_all(prow, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(prow, gap, LV_PART_MAIN);
+    lv_obj_set_layout(prow, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(prow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_overflow_visible(prow, true);
+    gui2_core::disable_scrolling(prow);
 
-  lv_obj_t* ph_lbl = lv_label_create(phead);
-  lv_label_set_text(ph_lbl, strings.gugu_edl_pkgs_section);
-  lv_obj_set_style_text_color(ph_lbl, metrics.secondary_text, LV_PART_MAIN);
-  lv_obj_set_style_text_font(ph_lbl, metrics.status_font, LV_PART_MAIN);
+    const int pick_w = metrics.content_width * 62 / 100;
+    create_cta(prow, metrics, pick_w, "自选 9008 包 / 压缩包", true,
+               options.pick_custom_callback, options.press_guard_callback);
+    create_cta(prow, metrics, std::max(1, metrics.content_width - pick_w - gap),
+               options.busy ? strings.gugu_working : "重新扫描存储", false,
+               options.scan_callback, options.press_guard_callback);
+  }
 
-  lv_obj_t* pick_pill = lv_obj_create(phead);
-  lv_obj_set_size(pick_pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-  lv_obj_set_clickable(pick_pill, true);
-  gui2_core::set_surface_style(pick_pill, metrics.accent_surface);
-  lv_obj_set_style_radius(pick_pill, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-  lv_obj_set_style_pad_hor(pick_pill, gui2_core::ui_px(24), LV_PART_MAIN);
-  lv_obj_set_style_pad_ver(pick_pill, gui2_core::ui_px(10), LV_PART_MAIN);
-  gui2_core::disable_scrolling(pick_pill);
-  if (options.press_guard_callback != nullptr)
-    lv_obj_add_event_cb(pick_pill, options.press_guard_callback, LV_EVENT_ALL, nullptr);
-  if (options.pick_custom_callback != nullptr)
-    lv_obj_add_event_cb(pick_pill, options.pick_custom_callback, LV_EVENT_CLICKED, nullptr);
-  lv_obj_t* pl = lv_label_create(pick_pill);
-  lv_label_set_text(pl, "自选 9008 目录 / XML");
-  lv_obj_set_style_text_color(pl, metrics.accent, LV_PART_MAIN);
-  lv_obj_set_style_text_font(pl, metrics.status_font, LV_PART_MAIN);
+  // Discovered 9008 packages list
+  gui2_components::create_section_label(body, metrics, strings.gugu_edl_pkgs_section);
 
   if (options.packages.empty()) {
     gui2_components::create_tip_card(body, metrics, strings.gugu_edl_empty,

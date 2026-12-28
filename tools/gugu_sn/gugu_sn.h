@@ -53,6 +53,7 @@ struct DevinfoSnInfo {
 
 struct PersistSnInfo {
   bool present = false;
+  bool partition_healthy = false;
   std::string gsn;
   std::string psn;
   std::string source_path;

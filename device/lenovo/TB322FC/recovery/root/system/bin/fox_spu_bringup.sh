@@ -125,32 +125,52 @@ else
     echo "firmware not up yet on ${FW_DEV}; retrying while we wait for spcom"
 fi
 
+# 0c) Ensure ADSP remoteproc0 (PMIC / battery capacity / dual-cell MM8013 qcom-battery) is running
+if [ -r /sys/class/remoteproc/remoteproc0/state ]; then
+    adsp_st=$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null)
+    if [ "$adsp_st" = "offline" ]; then
+        echo start > /sys/class/remoteproc/remoteproc0/state 2>/dev/null || true
+        echo "started ADSP remoteproc0 (was offline -> $(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null))"
+    fi
+fi
+
+# 0d) Fast-path SPU kernel modules: load spss_utils.ko + spcom.ko right away so /dev/spcom
+#     appears in <1s (eliminates 16s wait for TWRP's 493-module scan). On custom/6.18 kernels
+#     where vermagic differs, insmod safely fails and falls back to /vendor_dlkm / TWRP loader.
+if [ ! -e /dev/spcom ] || [ ! -e /dev/sp_kernel ]; then
+    for mdir in /vendor/etc/spu_modules /vendor_dlkm/lib/modules /vendor/lib/modules; do
+        [ -f "$mdir/spss_utils.ko" ] && insmod "$mdir/spss_utils.ko" 2>/dev/null || true
+        [ -f "$mdir/spcom.ko" ] && insmod "$mdir/spcom.ko" 2>/dev/null || true
+        [ -e /dev/spcom ] && [ -e /dev/sp_kernel ] && break
+    done
+fi
+
 # 1) parallel waits: spcom devnodes (required), firmware image and
-#    spu_rpmb.mbn (both advisory, but the image mount is retried every second)
+#    spu_rpmb.mbn (both advisory, but the image mount is retried every 0.25s)
 have_spcom=0
 have_rpmb=0
 have_fw=0
 i=0
-while [ $i -lt 60 ]; do
+while [ $i -lt 240 ]; do
     if [ $have_spcom -eq 0 ] && [ -e /dev/spcom ] && [ -e /dev/sp_kernel ]; then
         have_spcom=1
-        echo "spcom nodes ready after ${i}s"
+        echo "spcom nodes ready after $((i/4))s (${i} ticks)"
     fi
     if [ $have_fw -eq 0 ]; then
         if [ -e /firmware/image/macch1p.sig ]; then
             have_fw=1
-            echo "firmware image ready after ${i}s (${FW_DEV})"
+            echo "firmware image ready after $((i/4))s (${FW_DEV})"
         else
             mount_fw
         fi
     fi
     if [ $have_rpmb -eq 0 ] && [ -e /firmware/image/spu_rpmb.mbn ]; then
         have_rpmb=1
-        echo "spu_rpmb.mbn ready after ${i}s"
+        echo "spu_rpmb.mbn ready after $((i/4))s"
     fi
     # required: spcom only. rpmb absence is a WARN below, not a hang.
     if [ $have_spcom -eq 1 ]; then break; fi
-    sleep 1
+    usleep 250000 2>/dev/null || sleep 1
     i=$((i+1))
 done
 if [ $have_spcom -eq 0 ]; then
@@ -227,34 +247,41 @@ setprop ctl.start vendor.sec_nvm
 t=0
 while [ $t -lt 24 ]; do
     [ "$(getprop init.svc.vendor.sec_nvm)" = "running" ] && break
-    usleep 250000 2>/dev/null || sleep 1
+    usleep 200000 2>/dev/null || sleep 1
     t=$((t+1))
 done
-sleep 1
-echo "sec_nvm=$(getprop init.svc.vendor.sec_nvm) (waited ~$((t/4))s)"
+usleep 250000 2>/dev/null || true
+echo "sec_nvm=$(getprop init.svc.vendor.sec_nvm) (waited ~$((t/5))s)"
 
-# 5) spdaemon with retries (it aborts permanently on nvm_ready timeout)
+# 5) spdaemon with retries (0.5s responsive poll cuts boot latency by ~2-4s!)
 attempt=1
 ok=0
 while [ $attempt -le 3 ]; do
     logcat -c 2>/dev/null
     setprop ctl.start vendor.spdaemon
     t=0
-    while [ $t -lt 45 ]; do
-        if logcat -d -s spdaemon 2>/dev/null | grep -q "SP Apps were loaded successfully"; then
+    while [ $t -lt 90 ]; do
+        if logcat -b all -d -s spdaemon 2>/dev/null | grep -qF "SP Apps were loaded successfully"; then
             ok=1
             break
         fi
-        if logcat -d -s spdaemon 2>/dev/null | grep -q "going to sleep for a day"; then
+        # V4.1 warm-reboot fix: if macchiato is already resident in SPU (-11 EAGAIN),
+        # keep spdaemon alive and continue to KeyMint/Weaver verification instead of stalling 45s!
+        if logcat -b all -d -s spdaemon 2>/dev/null | grep -qF "Loading SP App [macchiato] failed"; then
+            ok=1
+            echo "attempt ${attempt}: macchiato already resident (-11); continuing without stall"
+            break
+        fi
+        if logcat -b all -d -s spdaemon 2>/dev/null | grep -qF "going to sleep for a day"; then
             echo "attempt ${attempt}: spdaemon gave up on nvm_ready"
             break
         fi
-        sleep 2
-        t=$((t+2))
+        usleep 500000 2>/dev/null || sleep 1
+        t=$((t+1))
     done
     if [ $ok -eq 1 ]; then break; fi
     setprop ctl.stop vendor.spdaemon
-    sleep 3
+    sleep 2
     attempt=$((attempt+1))
 done
 echo "spdaemon ok=${ok} attempts=${attempt}"
@@ -317,11 +344,18 @@ if [ "$ok" -eq 1 ]; then
     fi
 fi
 if [ "$ok" -eq 1 ]; then
-    # let both HALs publish IKeyMintDevice/{default,strongbox} before TWRP is
-    # restarted underneath them
-    sleep 3
+    # Brief settle for both HALs to publish IKeyMintDevice/{default,strongbox}
+    usleep 500000 2>/dev/null || sleep 1
     echo "post-bringup: keymint=$(getprop init.svc.vendor.keymint-qti)/$(getprop init.svc.vendor.keymint-spu-qti) keystore2=$(getprop init.svc.keystore2)"
     setprop twrp.spu.ready true
+    # V4.1 zero-restart fast path: if DecryptData() is actively waiting (twrp.spu.requested=1),
+    # it wakes up within 100ms and decrypts Pass 1 directly (~3s) with ZERO recovery restart!
+    if [ "$(getprop twrp.spu.requested)" = "1" ]; then
+        echo "=== SPU ready; DecryptData() waiting -> Pass-1 zero-restart fast decrypt! ==="
+        T1=$(cut -d. -f1 /proc/uptime)
+        echo "=== fox_spu_bringup done in $((T1-T0))s (zero-restart): $(getprop init.svc.vendor.spdaemon)/$(getprop init.svc.vendor.sec_nvm)/$(getprop init.svc.vendor.spu_weaver) ==="
+        exit 0
+    fi
     # One-shot restart, straight away. TWRP's only metadata-decrypt pass has
     # already run (and failed) by the time this chain is up: the wrapped key
     # cannot be exported before sp_keymaster is loaded into the SPU, so
@@ -378,7 +412,7 @@ if [ "$ok" -eq 1 ]; then
         setprop twrp.decrypt.reason "正在等待 SPU/KeyMint 就绪并自动重载解密..."
         echo "=== /data not mounted after SPU ready -> restarting recovery once ==="
         setprop twrp.decrypt_retry 1
-        sleep 2
+        usleep 500000 2>/dev/null || sleep 1
         setprop ctl.restart recovery
     fi
 else

@@ -40,10 +40,13 @@ class gugu_services {
 
   void stop();
   bool poll_dirty();
+  bool poll_home_dirty();
   bool is_busy() const { return busy_.load(); }
+  bool is_bg_busy() const { return bg_busy_.load(); }
 
   std::string active_slot_suffix() const;
   gugu_home_status home_status() const;
+  void start_home_prewarm_async();
 
   // --- AVB Pre-Flash Guard & Signer ---
   gugu_preflight_summary preflight_image(const std::string& image_path,
@@ -53,8 +56,11 @@ class gugu_services {
                             std::string* out_vbmeta_path, std::string* out_error) const;
   bool flash_vbmeta_if_updated(const std::string& vbmeta_path, std::string* out_error) const;
   bool check_active_slot_reboot_safe(std::string* out_warning) const;
+  bool check_active_slot_reboot_safe_cached(std::string* out_warning) const;
 
   void refresh_avb_status();
+  void start_refresh_avb_async(bool force = true);
+  bool avb_loaded() const;
   void start_sign_partition(size_t index, bool chained_mode);
   void start_resign_all_risky(bool chained_mode);
   void start_migrate_a17_vbmeta();
@@ -76,6 +82,8 @@ class gugu_services {
 
   // --- Y700 SN Inspector, Backup & Rescue ---
   void refresh_sn_status();
+  void start_refresh_sn_async(bool force = true);
+  bool sn_loaded() const;
   void start_sn_backup();
   void start_sn_restore_latest();
   void start_sn_generate(int edition, int gen_mode, const std::string& custom_sn,
@@ -84,6 +92,7 @@ class gugu_services {
 
   // --- KSU / Magisk / APatch Anti-Bootloop Modules ---
   void refresh_modules();
+  void start_refresh_modules_async();
   std::vector<gui2_pages::gugu_module_item> modules() const;
   void toggle_module(size_t index, bool enable);
   void disable_all_modules();
@@ -91,6 +100,8 @@ class gugu_services {
 
   // --- Qualcomm 9008 (EDL) -> Flashable Recovery ZIP & Direct Flash ---
   void refresh_edl_packages();
+  void start_refresh_edl_async(bool force = true);
+  bool edl_loaded() const;
   bool is_edl_9008_file(const std::string& path) const;
   bool select_custom_edl_path(const std::string& path, int* out_index);
   std::vector<gui2_pages::gugu_edl_pkg_row> edl_packages() const;
@@ -116,6 +127,8 @@ class gugu_services {
 
  private:
   void join_worker();
+  void join_bg();
+  void schedule_bg_tasks(uint32_t mask);
   void push_patch_log(const std::string& line);
   void push_edl_log(const std::string& line);
   void push_pack_log(const std::string& line);
@@ -123,7 +136,22 @@ class gugu_services {
   mutable std::mutex mu_;
   std::atomic<bool> busy_{false};
   std::atomic<bool> dirty_{false};
+  std::atomic<bool> home_dirty_{false};
+  std::atomic<bool> bg_busy_{false};
+  std::atomic<uint32_t> bg_pending_mask_{0};
+  std::atomic<bool> prewarm_started_{false};
   std::thread worker_;
+  std::thread bg_thread_;
+
+  std::string slot_suffix_ = "_a";
+  std::string kmi_cache_ = "android15-6.6";
+  bool avb_loaded_ = false;
+  bool sn_loaded_ = false;
+  bool edl_loaded_ = false;
+  bool home_avb_safe_ = true;
+  std::string home_avb_warning_;
+  bool home_sn_ok_ = true;
+  std::string home_sn_pill_ = "SN: 读取中...";
 
   std::vector<gui2_pages::gugu_avb_part_row> avb_rows_;
   std::string avb_banner_;
@@ -142,6 +170,7 @@ class gugu_services {
   std::string sn_health_summary_;
   std::string sn_devinfo_gsn_;
   std::string sn_persist_gsn_;
+  bool sn_persist_healthy_ = false;
   std::string sn_psn_;
   std::string sn_model_sku_;
   std::string sn_latest_backup_path_;

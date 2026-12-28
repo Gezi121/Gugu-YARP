@@ -18,6 +18,8 @@ struct gugu_sn_page_options {
   std::string health_summary;
   std::string devinfo_gsn;
   std::string persist_gsn;
+  bool persist_healthy = false;
+  bool loading = false;
   std::string psn;
   std::string model_sku;
   std::string latest_backup_name;

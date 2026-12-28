@@ -74,9 +74,9 @@ def patch_gui2_android_bp(rec_dir: Path) -> None:
     replace_once(
         bp,
         '    required: ["gui2_fonts"],',
-        '    required: ["gui2_fonts", "gugu_avb", "gugu_patcher", "gugu_sn", "gugu_edl", "gugu_scrcpy_app_process", "gugu_screencap", "gugu_input"],',
-        '"gugu_scrcpy_app_process"',
-        "gui2/Android.bp required gugu binaries",
+        '    required: ["gui2_fonts", "gugu_avb", "gugu_patcher", "gugu_sn", "gugu_edl", "gugu_scrcpy_app_process", "gugu_screencap", "gugu_input", "wpa_supplicant_recovery", "wpa_cli_recovery"],',
+        '"wpa_supplicant_recovery"',
+        "gui2/Android.bp required gugu & recovery wifi binaries",
     )
     replace_once(
         bp,
@@ -133,6 +133,23 @@ def patch_gui2_android_bp(rec_dir: Path) -> None:
 def patch_aurora_glass_theme(rec_dir: Path) -> None:
     print("==> Step 3: Apply Flagship OEM Theme (Obsidian Titanium & Porcelain + Multi-Weight HarmonyOS Sans)")
     gui2 = rec_dir / "gui2"
+
+    # 3.0b Boost TinyTTF glyph & kerning cache 8x (256 -> 2048/1024) to eliminate CJK raster stall!
+    replace_once(
+        gui2 / "lv_conf.h",
+        "#define LV_TINY_TTF_CACHE_GLYPH_CNT 256\n#define LV_TINY_TTF_CACHE_KERNING_CNT 256",
+        "#define LV_TINY_TTF_CACHE_GLYPH_CNT 2048\n#define LV_TINY_TTF_CACHE_KERNING_CNT 1024",
+        "LV_TINY_TTF_CACHE_GLYPH_CNT 2048",
+        "lv_conf.h 8x TinyTTF CJK glyph cache",
+    )
+    # 3.0c Snappier page transition duration (110ms slide / 140ms fade) for crisp 1904x3040 responsiveness
+    replace_once(
+        gui2 / "shell" / "page_host.cpp",
+        "lv_anim_set_duration(&animation, transition_ == gui2_core::page_transition::FADE ? 300 : 220);",
+        "lv_anim_set_duration(&animation, transition_ == gui2_core::page_transition::FADE ? 140 : 110);",
+        "FADE ? 140 : 110",
+        "page_host.cpp crisp 110ms page transition",
+    )
 
     # 3.0 Dual-weight HarmonyOS Sans SC (Medium + Bold) typography across font_manager & ui_metrics
     replace_once(
@@ -1580,6 +1597,7 @@ def patch_router_and_state(rec_dir: Path) -> None:
         "  lv_obj_t* gugu_sn_input = nullptr;\n"
         "  gui2_components::keyboard gugu_sn_keyboard;\n"
         "  int gugu_edl_pkg = 0;\n"
+        "  bool gugu_edl_picking_pkg = false;\n"
         "  bool gugu_edl_include_fw = false;\n"
         "  bool gugu_edl_include_rec = false;\n"
         "  bool gugu_edl_replace_rec_gugu = false;\n"
@@ -1723,9 +1741,9 @@ def patch_i18n(rec_dir: Path) -> None:
                 "Rescue Device SN",
                 "9008 -> Recovery Flasher",
                 "Qualcomm 9008 Auto-Converter",
-                "Parses rawprogram*.xml, protects GPT/SN/persist, auto AVB-signs & packs ZIP64",
+                "Supports rawprogram*.xml folders & unextracted .zip/.7z/.tar.gz · Protects GPT/SN/persist · Auto AVB-sign",
                 "Detected 9008 Packages (/sdcard/Download)",
-                "No rawprogram*.xml folder found. Put extracted 9008 folder under /sdcard/Download.",
+                "No 9008 package found yet. Tap the button above to pick a folder, rawprogram*.xml or .zip/.7z/.tar.gz archive.",
                 "Safety & Conversion Options",
                 "Auto AVB-sign boot/init_boot (Locked BL safe)",
                 "Include low-level firmware (xbl/abl/tz/uefi)",
@@ -1793,9 +1811,9 @@ def patch_i18n(rec_dir: Path) -> None:
                 "一键自救写入本机",
                 "9008 线刷包转卡刷",
                 "9008 线刷包智能引擎",
-                "自动解析 rawprogram*.xml · 跳过 GPT/SN/persist 防丢码 · 内置 Sparse 流式解码与 AVB 签名",
-                "已识别的 9008 线刷包（/sdcard/Download）",
-                "未检测到 rawprogram*.xml 目录，请将解压后的 9008 线刷包放入 /sdcard/Download/。",
+                "支持已解压目录与未解压 .zip / .7z / .tar.gz 压缩包 · 自动保护 GPT/SN/persist · Sparse 流式直刷与 AVB 签名",
+                "已识别的 9008 线刷包（目录 / 压缩包）",
+                "未自动扫描到 9008 线刷包，请点击上方「自选 9008 包 / 压缩包」选择目录、rawprogram*.xml 或 .zip/.7z/.tar.gz。",
                 "转换与直刷安全选项",
                 "自动对 boot/init_boot 执行 AVB 防爆红签名",
                 "包含底层固件分区（xbl / abl / tz / uefi）",
@@ -1863,9 +1881,9 @@ def patch_i18n(rec_dir: Path) -> None:
                 "一鍵自救寫入本機",
                 "9008 線刷包轉卡刷",
                 "9008 線刷包智慧引擎",
-                "自動解析 rawprogram*.xml · 跳過 GPT/SN/persist 防丟碼 · 內建 Sparse 解碼與 AVB 簽名",
-                "已偵測的 9008 線刷包（/sdcard/Download）",
-                "未偵測到 rawprogram*.xml 目錄，請將解壓後的 9008 線刷包放入 /sdcard/Download/。",
+                "支援已解壓目錄與未解壓 .zip / .7z / .tar.gz 壓縮包 · 自動保護 GPT/SN/persist · Sparse 直刷與 AVB 簽名",
+                "已偵測的 9008 線刷包（目錄 / 壓縮包）",
+                "未自動掃描到 9008 線刷包，請點擊上方「自選 9008 包 / 壓縮包」選擇目錄、rawprogram*.xml 或 .zip/.7z/.tar.gz。",
                 "轉換與直刷安全選項",
                 "自動對 boot/init_boot 執行 AVB 防爆紅簽名",
                 "包含底層韌體分割區（xbl / abl / tz / uefi）",
@@ -1933,9 +1951,9 @@ def patch_i18n(rec_dir: Path) -> None:
                 "Восстановить SN в устройстве",
                 "9008 -> Recovery ZIP",
                 "Конвертер прошивок 9008 (EDL)",
-                "Разбор rawprogram*.xml, защита GPT/SN/persist, потоковый Sparse и автоподпись AVB",
+                "Поддержка папок rawprogram*.xml и архивов .zip/.7z/.tar.gz · защита GPT/SN/persist · автоподпись AVB",
                 "Найденные пакеты 9008 (/sdcard/Download)",
-                "Папки с rawprogram*.xml не найдены. Поместите распакованный пакет 9008 в /sdcard/Download.",
+                "Пакеты 9008 не найдены. Нажмите кнопку выше, чтобы выбрать папку, rawprogram*.xml или архив .zip/.7z/.tar.gz.",
                 "Параметры безопасности",
                 "Автоподпись AVB для boot/init_boot",
                 "Включить низкоуровневую прошивку (xbl/abl/tz)",
@@ -2132,16 +2150,17 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
     page_state.install_from_file_manager = false;
     page_state.install_repack = false;
     page_state.gugu_patch_picking_img = false;
+    page_state.gugu_edl_picking_pkg = false;
     navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
     return;
   }
   if (definition->id == action_id::GUGU_AVB) {
-    gugu_svc.refresh_avb_status();
+    gugu_svc.start_refresh_avb_async(false);
     navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::PUSH);
     return;
   }
   if (definition->id == action_id::GUGU_EDL) {
-    gugu_svc.refresh_edl_packages();
+    gugu_svc.start_refresh_edl_async(false);
     navigate_to(page_kind::GUGU_EDL, nullptr, page_transition::PUSH);
     return;
   }
@@ -2150,7 +2169,7 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
     return;
   }
   if (definition->id == action_id::GUGU_SN) {
-    gugu_svc.refresh_sn_status();
+    gugu_svc.start_refresh_sn_async(false);
     navigate_to(page_kind::GUGU_SN, nullptr, page_transition::PUSH);
     return;
   }
@@ -2259,7 +2278,7 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
         "  gugu_reboot_avb_warning.clear();\n"
         "  const bool avb_reboot_risk = page_state.reboot.target_selected &&\n"
         "      page_state.reboot.selected_target == gui2_backend::reboot_target::SYSTEM &&\n"
-        "      !gugu_svc.check_active_slot_reboot_safe(&gugu_reboot_avb_warning);\n"
+        "      !gugu_svc.check_active_slot_reboot_safe_cached(&gugu_reboot_avb_warning);\n"
         "  options.warning_text = avb_reboot_risk ? gugu_reboot_avb_warning.c_str()\n"
         "                                         : (no_os ? strings().no_os_warning : nullptr);",
         "const bool avb_reboot_risk =",
@@ -2269,7 +2288,7 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
         g2,
         "  else if (*target == settings_target::WIFI)",
         "  else if (*target == settings_target::GUGU_MODULES) {\n"
-        "    gugu_svc.refresh_modules();\n"
+        "    gugu_svc.start_refresh_modules_async();\n"
         "    navigate_to(page_kind::GUGU_MODULES);\n"
         "  }\n"
         "  else if (*target == settings_target::GUGU_PACK_PARTS) {\n"
@@ -2438,7 +2457,7 @@ static constexpr int kGuguPackPresetValues[4] = {0, 1, 2, 3};
 
 static void home_hero_avb_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
-  gugu_svc.refresh_avb_status();
+  gugu_svc.start_refresh_avb_async(false);
   navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::PUSH);
 }
 
@@ -2449,7 +2468,7 @@ static void home_hero_wifi_cb(lv_event_t* event) {
 
 static void home_hero_sn_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
-  gugu_svc.refresh_sn_status();
+  gugu_svc.start_refresh_sn_async(false);
   navigate_to(page_kind::GUGU_SN, nullptr, page_transition::PUSH);
 }
 
@@ -2503,7 +2522,7 @@ static void gugu_avb_autosign_cb(lv_event_t* event) {
 
 static void gugu_avb_refresh_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
-  gugu_svc.refresh_avb_status();
+  gugu_svc.start_refresh_avb_async(true);
   navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
 }
 
@@ -2541,9 +2560,8 @@ static void show_gugu_avb_page(page_transition transition) {
     page_state.gugu_avb_auto_sign = settings->get_int("tw_gugu_avb_auto_sign", 1) != 0;
   }
   auto rows = gugu_svc.avb_rows();
-  if (rows.empty()) {
-    gugu_svc.refresh_avb_status();
-    rows = gugu_svc.avb_rows();
+  if (!gugu_svc.avb_loaded()) {
+    gugu_svc.start_refresh_avb_async(false);
   }
   bool err = false;
   bool abl_ok = true;
@@ -2557,8 +2575,12 @@ static void show_gugu_avb_page(page_transition transition) {
   opt.chained_mode = page_state.gugu_avb_chained;
   opt.block_unsafe = page_state.gugu_avb_block_unsafe;
   opt.auto_sign_on_flash = page_state.gugu_avb_auto_sign;
-  opt.busy = gugu_svc.is_busy();
+  opt.busy = gugu_svc.is_busy() || (!gugu_svc.avb_loaded() && gugu_svc.is_bg_busy());
   opt.status_banner = gugu_svc.avb_banner(&err);
+  if (opt.status_banner.empty() && !gugu_svc.avb_loaded()) {
+    opt.status_banner = "正在后台校验当前槽位 7 个关键分区 AVB 签名...";
+    err = false;
+  }
   opt.status_is_error = err;
   opt.abl_summary = gugu_svc.avb_abl_summary(&abl_ok);
   opt.abl_compatible = abl_ok;
@@ -2642,14 +2664,23 @@ static void gugu_edl_direct_cb(lv_event_t* event) {
   navigate_to(page_kind::GUGU_EDL, nullptr, page_transition::REPLACE);
 }
 
+static void gugu_edl_scan_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  gugu_svc.start_refresh_edl_async(true);
+  navigate_to(page_kind::GUGU_EDL, nullptr, page_transition::REPLACE);
+}
+
 static void gugu_edl_pick_custom_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  page_state.gugu_edl_picking_pkg = true;
+  page_state.gugu_patch_picking_img = false;
   page_state.install_repack = false;
   navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
 }
 
 static void show_gugu_edl_page(page_transition transition) {
   create_page_scaffold(page_kind::GUGU_EDL, false, strings().gugu_edl_title, "", 0, transition);
+  if (!gugu_svc.edl_loaded()) gugu_svc.start_refresh_edl_async(false);
   bool err = false;
   gui2_pages::gugu_edl_page_options opt;
   opt.content = main_content;
@@ -2664,12 +2695,13 @@ static void show_gugu_edl_page(page_transition transition) {
   opt.auto_reflash_gugu_after = page_state.gugu_edl_auto_reflash_gugu;
   opt.flash_both_slots = page_state.gugu_edl_both_slots;
   opt.auto_avb_sign = page_state.gugu_edl_auto_avb;
-  opt.busy = gugu_svc.is_busy();
+  opt.busy = gugu_svc.is_busy() || gugu_svc.is_bg_busy();
   opt.status_banner = gugu_svc.edl_banner(&err);
   opt.status_is_error = err;
   opt.log_lines = gugu_svc.edl_logs();
   opt.pkg_indices = row_indices(opt.packages.size());
   opt.pkg_callback = gugu_edl_pkg_cb;
+  opt.scan_callback = gugu_edl_scan_cb;
   opt.pick_custom_callback = gugu_edl_pick_custom_cb;
   opt.auto_avb_callback = gugu_edl_auto_avb_cb;
   opt.include_fw_callback = gugu_edl_fw_cb;
@@ -2970,7 +3002,7 @@ static void gugu_modules_disable_all_cb(lv_event_t* event) {
 
 static void gugu_modules_refresh_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
-  gugu_svc.refresh_modules();
+  gugu_svc.start_refresh_modules_async();
   navigate_to(page_kind::GUGU_MODULES, nullptr, page_transition::REPLACE);
 }
 
@@ -3112,11 +3144,15 @@ static void show_home_page(page_transition transition) {
         g2,
         "  poll_wifi(now_ms);",
         "  poll_wifi(now_ms);\n"
+        "  if (gugu_svc.poll_home_dirty() && page_router.current() == page_kind::HOME) {\n"
+        "    navigate_to(page_kind::HOME, nullptr, page_transition::REPLACE);\n"
+        "  }\n"
         "  if (gugu_svc.poll_dirty()) {\n"
         "    const auto cur = page_router.current();\n"
         "    if (cur == page_kind::GUGU_AVB || cur == page_kind::GUGU_EDL ||\n"
         "        cur == page_kind::GUGU_PACK || cur == page_kind::GUGU_PATCH ||\n"
-        "        cur == page_kind::GUGU_SN || cur == page_kind::GUGU_BATTERY)\n"
+        "        cur == page_kind::GUGU_SN || cur == page_kind::GUGU_MODULES ||\n"
+        "        cur == page_kind::GUGU_BATTERY)\n"
         "      navigate_to(cur, nullptr, page_transition::REPLACE);\n"
         "  }",
         "gugu_svc.poll_dirty()",
@@ -3129,16 +3165,16 @@ static void show_home_page(page_transition transition) {
         "gugu_svc.stop()",
         "gui2.cpp join gugu_svc on shutdown",
     )
-    # Show rawprogram*.xml in Install browser & auto-detect 9008 packages when tapped in Install!
+    # Show rawprogram*.xml & unextracted 9008 archives (.zip/.7z/.tgz/.tar.gz/.tar/.rar) in Install browser!
     replace_once(
         g2,
         'static const gui2_backend::file_filter install_filter{\n'
         '  ".zip;.ozip;.ZIP;.OZIP;.img;.IMG", "Magisk-;Magisk.apk;app-release.apk;app-debug.apk" };',
         'static const gui2_backend::file_filter install_filter{\n'
-        '  ".zip;.ozip;.ZIP;.OZIP;.img;.IMG;.xml;.XML",\n'
+        '  ".zip;.ozip;.ZIP;.OZIP;.img;.IMG;.xml;.XML;.7z;.7Z;.tgz;.TGZ;.gz;.GZ;.tar;.TAR;.rar;.RAR",\n'
         '  "Magisk-;Magisk.apk;app-release.apk;app-debug.apk;rawprogram" };',
-        ";rawprogram",
-        "gui2.cpp install_filter include 9008 rawprogram.xml",
+        ";.7z;.7Z",
+        "gui2.cpp install_filter include 9008 rawprogram.xml and unextracted archives",
     )
     replace_once(
         g2,
@@ -3153,6 +3189,15 @@ static void show_home_page(page_transition transition) {
         '    navigate_to(page_kind::GUGU_PATCH, nullptr, page_transition::POP);\n'
         '    return;\n'
         '  }\n'
+        '  if (page_state.gugu_edl_picking_pkg) {\n'
+        '    page_state.gugu_edl_picking_pkg = false;\n'
+        '    int idx = 0;\n'
+        '    if (gugu_svc.select_custom_edl_path(picked_path, &idx)) {\n'
+        '      page_state.gugu_edl_pkg = idx;\n'
+        '    }\n'
+        '    navigate_to(page_kind::GUGU_EDL, nullptr, page_transition::POP);\n'
+        '    return;\n'
+        '  }\n'
         '  if (gugu_svc.is_edl_9008_file(picked_path)) {\n'
         '    int idx = 0;\n'
         '    gugu_svc.select_custom_edl_path(picked_path, &idx);\n'
@@ -3161,8 +3206,8 @@ static void show_home_page(page_transition transition) {
         '    return;\n'
         '  }\n'
         '  page_state.install_selection = picked_path;',
-        "gugu_svc.is_edl_9008_file",
-        "gui2.cpp Install browser auto-detect 9008 package",
+        "if (page_state.gugu_edl_picking_pkg)",
+        "gui2.cpp Install browser auto-detect 9008 package & custom 9008 archive picker",
     )
     # Wire bold_font into gui2.cpp + set default tw_language -> zh_CN!
     replace_once(
@@ -3221,7 +3266,16 @@ static void show_home_page(page_transition transition) {
 
 
 def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None:
-    print("==> Step 11: Apply TB322FC A16/A17 Decryption & Display-Ready Patches")
+    print("==> Step 11: Apply TB322FC A16/A17 Decryption, Display-Ready & Universal scrcpy adbd Banner Patches")
+    init_rc = rec_dir / "etc" / "init.rc"
+    if init_rc.is_file():
+        replace_once(
+            init_rc,
+            "service adbd /system/bin/adbd --root_seclabel=u:r:su:s0 --device_banner=recovery",
+            "service adbd /system/bin/adbd --root_seclabel=u:r:su:s0 --device_banner=device",
+            "--device_banner=device",
+            "etc/init.rc adbd device banner for universal scrcpy/LenovoPadTools/Violet compatibility",
+        )
     replace_once(
         rec_dir / "twrp.cpp",
         "\t// Load default values to set DataManager constants and handle ifdefs\n"
@@ -3239,6 +3293,30 @@ def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None
         "PATCH 3: twrp.cpp DRM + backlight ready wait",
     )
     pm = rec_dir / "partitionmanager.cpp"
+    replace_once(
+        pm,
+        "  if (TWPartition* data = FindPartitionByPath(\"/data\");\n"
+        "    data && data->is_encrypted_ && !data->is_decrypted_) {\n"
+        "    SetCryptoState();",
+        "  if (TWPartition* data = FindPartitionByPath(\"/data\");\n"
+        "    data && data->is_encrypted_ && !data->is_decrypted_) {\n"
+        "    // Gugu-YARP V4.1 zero-restart SPU sync: wait for fox_spu_bringup.sh to publish\n"
+        "    // KeyMint/Gatekeeper/Weaver before Pass 1 decrypt so /data unlocks in ~3s without restarting!\n"
+        "    if (access(\"/system/bin/fox_spu_bringup.sh\", F_OK) == 0 &&\n"
+        "        android::base::GetProperty(\"twrp.spu.ready\", \"\") != \"true\") {\n"
+        "      android::base::SetProperty(\"twrp.storage.ready\", \"1\");\n"
+        "      android::base::SetProperty(\"twrp.spu.requested\", \"1\");\n"
+        "      for (int waited_ms = 0; waited_ms < 25000; waited_ms += 100) {\n"
+        "        if (android::base::GetProperty(\"twrp.spu.ready\", \"\") == \"true\" ||\n"
+        "            android::base::GetProperty(\"twrp.spu.failed\", \"\") == \"true\")\n"
+        "          break;\n"
+        "        usleep(100000);\n"
+        "      }\n"
+        "    }\n"
+        "    SetCryptoState();",
+        "twrp.spu.requested",
+        "PATCH 5: partitionmanager.cpp V4.1 zero-restart SPU readiness wait",
+    )
     replace_once(
         pm,
         '        LOGINFO("Unable to decrypt metadata encryption\\n");\n        return;',

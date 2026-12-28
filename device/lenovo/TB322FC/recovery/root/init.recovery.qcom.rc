@@ -179,9 +179,11 @@ on fs
      mount vfat /dev/block/bootdevice/by-name/modem${ro.boot.slot_suffix} /firmware ro,uid=1000,gid=1000,fmask=0337,dmask=0227,shortname=lower
      symlink /firmware /vendor/firmware_mnt
      wait /firmware/image/adsp.mdt
-     # Load ADSP firmware for PMIC
+     # Load ADSP firmware for PMIC, battery fuel gauges & /sys/class/qcom-battery/*
      wait /sys/kernel/boot_adsp/ssr
      write /sys/kernel/boot_adsp/ssr 1
+     wait /sys/class/remoteproc/remoteproc0/state 3
+     write /sys/class/remoteproc/remoteproc0/state start
      # persist/spunvm are SPU dependencies too; mount them here so sec_nvm never
      # has to wait for the module property either. Idempotent: the trigger blocks
      # below repeat the same mounts and init treats an already-mounted fs as EBUSY.
@@ -222,6 +224,10 @@ on fs
      chown system system /dev/dma_heap/qcom,secure-pixel
      chown system system /dev/dma_heap/qcom,secure-non-pixel
      chown system system /dev/dma_heap/qcom,sp-hlos
+     # Fast-path SPU modules: insmod right in on-fs so /dev/spcom appears in <1s instead of waiting
+     # ~16s for TWRP to scan 493 vendor_dlkm modules (harmless no-op on mismatched/6.18 kernels).
+     insmod /vendor/etc/spu_modules/spss_utils.ko
+     insmod /vendor/etc/spu_modules/spcom.ko
      # The script waits for /dev/spcom itself (created when spcom.ko is insmodded
      # by TWRP), so starting it here is safe and overlaps with module loading.
      start fox_spu_bringup
@@ -237,6 +243,10 @@ on fs
 # spdaemon for SPU control and pil_called never completes.
 # ---------------------------------------------------------------------------
 
+# V4.1 DecryptData demand-start hook (idempotent with on-fs start)
+on property:twrp.spu.requested=1
+     start fox_spu_bringup
+
 # ---- primary trigger: TWRP kernel_module_loader loaded spcom.ko/spss_utils.ko ----
 on property:twrp.modules.loaded=true
      # Mounts already done at on-fs time (EBUSY on repeat is harmless); only
@@ -251,12 +261,14 @@ on property:twrp.modules.loaded=true
      # within 0.3 s and the decrypt landed inside that window - keystore2 got
      # TRANSACTION_FAILED from keymint, vold reported VALUE_CORRUPTED (4).
      start vendor.qti.vibrator
-     wait /sys/class/power_supply/battery
+     write /sys/class/remoteproc/remoteproc0/state start
+     wait /sys/class/power_supply/battery 3
 
      start vendor.qseecomd
      start vendor.minkdaemon
      start vendor.health-default
      start vendor.boot-qti
+     start gugu_wifi_bringup
 
      # The SPU chain needs a strict order and retries, so it runs from a script:
      #   sec_nvm -> wait for its spcom channels -> spdaemon (retry 3x) ->
@@ -271,12 +283,14 @@ on property:twrp.spu.fallback=true
      # modules.loaded property never fired. Idempotent repeats are harmless.
      # keymint is left to fox_spu_bringup.sh (see the comment above).
      start vendor.qti.vibrator
-     wait /sys/class/power_supply/battery
+     write /sys/class/remoteproc/remoteproc0/state start
+     wait /sys/class/power_supply/battery 3
 
      start vendor.qseecomd
      start vendor.minkdaemon
      start vendor.health-default
      start vendor.boot-qti
+     start gugu_wifi_bringup
 
      # Same script trigger as above; init treats a repeated start of a running
      # oneshot as a no-op.

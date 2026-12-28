@@ -318,7 +318,8 @@ int main(int argc, char** argv) {
     opt.strings = &zh;
     opt.health_code = 0;
     opt.devinfo_gsn = "HA2DEMO8";
-    opt.persist_gsn = "HA2DEMO8";
+    opt.persist_gsn = "";
+    opt.persist_healthy = true;
     opt.psn = "8SSP69A6R5W7HA1255C00KM";
     opt.model_sku = "TB322FC · SM8750P · 16+512 普通版";
     opt.backup_count = 2;
@@ -331,7 +332,7 @@ int main(int argc, char** argv) {
     render_and_dump(out_dir, "06_sn_rescue_dark");
   }
 
-  // 7. Qualcomm 9008 -> Recovery Flashable ZIP Converter Page (Pure 9008!)
+  // 7. Qualcomm 9008 -> Recovery Flashable ZIP Converter Page (Pure 9008 + Unextracted Archives!)
   {
     auto sf = setup_shell(fonts, true, zh.gugu_edl_title, "", false);
     gui2_pages::gugu_edl_page_options opt;
@@ -342,15 +343,16 @@ int main(int argc, char** argv) {
     opt.auto_avb_sign = true;
     opt.include_firmware = false;
     opt.flash_both_slots = false;
-    opt.status_banner = "已转换 11 个核心分区（含自动 AVB 防爆红签名）-> TB322FC_ColorOS_flashable.zip";
+    opt.status_banner = "扫描完成：已识别 2 个 9008 线刷包（支持已解压目录与未解压 .zip/.7z/.tar.gz）";
     opt.packages = {
-        {"TB322FC_ColorOS17_V10.4_9008", "/sdcard/Download/TB322FC_ColorOS17_V10.4_9008",
+        {"TB322FC_ColorOS17_V10.4_9008.7z [压缩包]",
+         "/sdcard/Download/TB322FC_ColorOS17_V10.4_9008.7z",
          "XML: 6 · 核心分区: 11 (8.6 GiB) · 底层固件: 36 · 已保护跳过 GPT/SN/persist: 15"},
         {"TB322FC_ZUXOS_2.5_Stock_9008", "/sdcard/Download/TB322FC_ZUXOS_2.5_Stock_9008",
          "XML: 6 · 核心分区: 11 (7.4 GiB) · 底层固件: 36 · 已保护跳过 GPT/SN/persist: 15"},
     };
     opt.log_lines = {
-        "[gugu_edl] 解析 rawprogram0..5.xml 成功，自动保护跳过 PrimaryGPT / devinfo / persist / spunvm",
+        "[9008 解压] 支持直接解析未解压 .zip / .7z / .tar.gz，执行时自动解压并在结束后清理缓存",
         "[gugu_avb] 检测到 init_boot 未签名，已自动执行非链式 AVB 签名并同步 vbmeta.img",
         "[gugu_edl] ZIP64 STORE 无损打包完成，支持直接卡刷或免转换流式直刷！",
     };
@@ -393,7 +395,8 @@ int main(int argc, char** argv) {
     opt.strings = &zh;
     opt.health_code = 0;
     opt.devinfo_gsn = "HA2DEMO8";
-    opt.persist_gsn = "HA2DEMO8";
+    opt.persist_gsn = "";
+    opt.persist_healthy = true;
     opt.psn = "8SSP69A6R5W7HA1255C00KM";
     opt.model_sku = "TB322FC · SM8750P · 16+512 普通版";
     opt.backup_count = 2;

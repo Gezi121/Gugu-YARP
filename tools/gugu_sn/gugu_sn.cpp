@@ -167,6 +167,20 @@ std::string timestamp_tag() {
 }
 
 std::string read_android_prop(const char* name) {
+  // Fast zero-fork path for boot serialno from /proc/cmdline
+  if (std::strcmp(name, "ro.boot.serialno") == 0) {
+    std::ifstream cf("/proc/cmdline");
+    std::string line;
+    if (std::getline(cf, line)) {
+      const std::string key = "androidboot.serialno=";
+      size_t pos = line.find(key);
+      if (pos != std::string::npos) {
+        pos += key.size();
+        size_t end = line.find_first_of(" \t\r\n", pos);
+        return line.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+      }
+    }
+  }
   std::string cmd = std::string("getprop ") + name + " 2>/dev/null";
   FILE* p = popen(cmd.c_str(), "r");
   if (!p) return "";
@@ -178,6 +192,25 @@ std::string read_android_prop(const char* name) {
     out.pop_back();
   }
   return out;
+}
+
+bool is_persist_dir_healthy(const std::string& mount_dir) {
+  for (const char* sub : {"secnvm", "sensors", "rfs", "data", "hlos_rfs", "bluetooth", "time"}) {
+    struct stat st{};
+    if (stat((mount_dir + "/" + sub).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool is_ext4_image_valid(const std::string& path) {
+  int fd = open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  uint8_t magic[2] = {};
+  bool ok = (pread(fd, magic, sizeof(magic), 0x438) == 2 && magic[0] == 0x53 && magic[1] == 0xEF);
+  close(fd);
+  return ok;
 }
 
 int run_shell_cmd(const std::string& cmd, std::string* output = nullptr) {
@@ -386,8 +419,21 @@ void finalize_audit_verdict(SnAuditReport* rep) {
     return;
   }
   if (dev_ok && !per_ok) {
+    // Stock factory Y700 Gen 4 stores SN in devinfo and does NOT create persist/.sn.bin unless
+    // written by an SN override tool. When devinfo is valid and persist ext4 is healthy with no
+    // conflicting .sn.bin, the device SN is completely INTACT!
+    if (!rep->persist.present && rep->persist.partition_healthy) {
+      rep->health = SnHealth::INTACT;
+      rep->summary = "SN 正常: " + rep->devinfo.gsn + " (" +
+                     edition_name(rep->devinfo.detected_edition) +
+                     ", devinfo 完好 · persist 分区正常，原厂无 .sn.bin)";
+      rep->recommendation = "本机原厂序列号与 persist 分区完好；建议点击一键备份 SN 留档。";
+      return;
+    }
     rep->health = SnHealth::MISMATCH;
-    rep->summary = "persist/.sn.bin missing/corrupt (devinfo has " + rep->devinfo.gsn + ")";
+    rep->summary = rep->persist.present
+                       ? ("persist/.sn.bin 内容异常 (devinfo=" + rep->devinfo.gsn + ")")
+                       : ("persist 分区异常或 .sn.bin 缺失 (devinfo=" + rep->devinfo.gsn + ")");
     rep->recommendation = "Use SN Rescue with " + rep->devinfo.gsn + " to repair persist/.sn.bin.";
     return;
   }
@@ -492,9 +538,11 @@ SnAuditReport inspect_images(const std::string& devinfo_img_path,
       } else {
         if (extract_sn_bin_from_persist_img(persist_img_or_snbin_path, &snbin)) {
           parse_sn_bin_buf(snbin, &rep.persist);
+          rep.persist.partition_healthy = true;
           rep.persist.source_path = persist_img_or_snbin_path + " (//.sn.bin)";
           any_read = true;
         } else {
+          rep.persist.partition_healthy = is_ext4_image_valid(persist_img_or_snbin_path);
           any_read = true;  // persist image was readable, just had no valid .sn.bin
         }
       }
@@ -527,6 +575,8 @@ SnAuditReport inspect_device(const std::string& devinfo_path,
   bool mounted_by_us = false;
   std::string sn_file = persist_mount_dir + "/.sn.bin";
   if (ensure_persist_mounted(persist_block_path, persist_mount_dir, false, &mounted_by_us)) {
+    rep.persist.partition_healthy = is_persist_dir_healthy(persist_mount_dir);
+    if (rep.persist.partition_healthy) any_read = true;
     std::vector<uint8_t> pbuf;
     if (read_file_bytes(sn_file, &pbuf, kPersistSnBinSize)) {
       parse_sn_bin_buf(pbuf, &rep.persist);
@@ -535,6 +585,8 @@ SnAuditReport inspect_device(const std::string& devinfo_path,
     }
     if (mounted_by_us) umount(persist_mount_dir.c_str());
   } else if (access(persist_block_path.c_str(), R_OK) == 0) {
+    rep.persist.partition_healthy = is_ext4_image_valid(persist_block_path);
+    if (rep.persist.partition_healthy) any_read = true;
     std::vector<uint8_t> pbuf;
     if (extract_sn_bin_from_persist_img(persist_block_path, &pbuf)) {
       parse_sn_bin_buf(pbuf, &rep.persist);

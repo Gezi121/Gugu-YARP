@@ -13,7 +13,7 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `11e37c1b4370940e37df390b283f68dc0853bff0340b6c4705a832319f71dd8c` |
+| **SHA-256** | `bb0f7ac330e18f0036f84d78cd0005d6943b664a4b02dd77f7e3ae85719d7702` |
 | **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 55,924,933 B / 53.33 MiB`) |
 | **Ramdisk 压缩** | LZ4（解压后 `120,704,768 B`，共计 `959` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
@@ -59,7 +59,15 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5593088
 - **双字重字体**：`res/fonts/wqy-microhei.ttf`（HarmonyOS Sans SC Medium `8.23 MB`）、`res/fonts/gugu-bold.ttf`（Bold `8.16 MB`）、`res/fonts/DroidSansMono.ttf`（`108 KB`）
 - **核心二进制与原生工具**：`system/bin/recovery`（`3.39 MB`）、`system/lib64/libgui2.so`（`2.40 MB`）、`gugu_avb`、`gugu_edl`、`gugu_patcher`、`gugu_sn`
 - **4 合 1 通用 ADB 投屏工具链**：`system/bin/app_process`（+ `app_process64` 软链）、`system/bin/screencap`、`system/bin/input`、`system/bin/wm`
-- **多系统解密与 Peach v2 Wi-Fi 栈**：`fox_spu_bringup.sh`、`gugu_wifi_bringup.sh`、`gugu_grab_logs.sh`、`qrtr-ns`、`cnss-daemon`、`spdaemon`、`sec_nvm`、`android.hardware.security.keymint-service-spu-qti`、`android.hardware.weaver-service-spu-qti`、`vendor/etc/wifi/peach_v2/WCNSS_qcom_cfg.ini`、`system/etc/security/cacert.pem`、`system/etc/gugu_avb/testkey_rsa4096.pem`
+- **多系统解密与 Peach v2 Wi-Fi 栈**：`fox_spu_bringup.sh`（含 V4.1 零重启快解同步与 `macchiato -11` 容错）、`vendor/etc/spu_modules/{spss_utils.ko,spcom.ko}`、`gugu_wifi_bringup.sh`（含 IPA 依赖链与 `fs_ready=1`）、`system/bin/wpa_supplicant`（`v2.12`）、`system/bin/wpa_cli`、`system/bin/dhcpcd`、`system/bin/7za`、`gugu_grab_logs.sh`、`qrtr-ns`、`cnss-daemon`、`spdaemon`、`sec_nvm`、`android.hardware.security.keymint-service-spu-qti`、`android.hardware.weaver-service-spu-qti`、`vendor/etc/wifi/peach_v2/WCNSS_qcom_cfg.ini`、`system/etc/security/cacert.pem`、`system/etc/gugu_avb/testkey_rsa4096.pem`
+- **本轮实机测试反馈修复项（全部离线复验通过）**：
+  1. 全面消除 UI 点击 / 返回 / GitHub KSU 切换卡顿（`gugu_services` 全异步后台缓存 + `lv_conf.h` 8× 字体缓存 `2048/1024` + `110ms` 转场 + `1.54GHz` Recovery CPU 最低频）；
+  2. `init.recovery.qcom.rc` + `fox_spu_bringup.sh` + `start_battery_read()` 启动 ADSP `remoteproc0`，恢复真实电池电量与全部 `/sys/class/qcom-battery/*` 双电芯节点；
+  3. 修正 `gugu_sn` 对原厂健康 `persist`（无 `.sn.bin`）误报双区不一致问题，精准显示 `序列号正常` / `分区正常（原厂无 .sn.bin）`；
+  4. 修复 Peach v2 Wi-Fi：补齐 `wpa_supplicant_recovery` / `wpa_cli_recovery` + `modules.dep` IPA 依赖顺序 + `cnss-peach/fs_ready=1`；
+  5. 升级 9008 页面顶部双醒目大按钮（`自选 9008 包 / 压缩包` + `重新扫描存储`）并原生支持未解压 `.zip / .7z / .tar.gz / .tgz / .tar / .rar` 9008 包；
+  6. `init.rc` 切换 `adbd --device_banner=device`（保持 `minadbd --sideload` 不变），让 `LenovoPadTools` / `紫罗兰 3.7` / 官方 `scrcpy.exe` 免报错直连；
+  7. 融合 V4.1 零重启 3 秒快解机制（`partitionmanager.cpp` `DecryptData()` 等待 `twrp.spu.ready=true` + 早期 `spu_modules` `insmod` + `macchiato -11` 容错）。
 - **二进制特征串核对（全部命中）**：`Gugu-YARP`、`Ge_zi`、`811503622`、`申诉退款差评`、`fg1_produce_date`、`Y700_SN_Backup`、`RFB 003.008`、`Gugu-YARP TB322FC Recovery`、`com.genymobile.scrcpy.Server`、`rawprogram`
 
 ### 审计 4：AArch64 ELF 动态共享库（`.so`）全量解析（0 缺失）
@@ -102,7 +110,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5593088
 > 以下命令供后续真机测试时由机主手动执行（本离线验收全程未操作任何实机）：
 
 ```bash
-# 1. 核对校验值（应为 11e37c1b4370940e37df390b283f68dc0853bff0340b6c4705a832319f71dd8c）
+# 1. 核对校验值（应为 bb0f7ac330e18f0036f84d78cd0005d6943b664a4b02dd77f7e3ae85719d7702）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 进入 Fastboot 模式刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名）

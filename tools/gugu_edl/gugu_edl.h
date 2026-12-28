@@ -107,11 +107,15 @@ struct EdlResult {
 
 const char* category_name(PartCategory c);
 
-// Scan common storage folders (/sdcard, /sdcard/Download, /usbstorage) for 9008 packages.
+// Check whether a file extension is a supported 9008 archive (.zip/.7z/.tgz/.tar.gz/.tar/.rar).
+bool is_supported_archive_ext(const std::string& path);
+
+// Scan common storage folders (/sdcard, /sdcard/Download, /usbstorage) for 9008 packages
+// (both unpacked rawprogram*.xml directories AND unextracted .zip/.7z/.tgz/.tar.gz/.rar archives).
 std::vector<EdlPackageInfo> scan_9008_packages(
     const std::vector<std::string>& search_roots = {"/sdcard", "/sdcard/Download", "/usbstorage"});
 
-// Inspect a 9008 folder (containing rawprogram*.xml) or .zip archive.
+// Inspect a 9008 folder (containing rawprogram*.xml) or unextracted archive (.zip/.7z/.tar.gz/.rar).
 EdlPackageInfo inspect_package(const std::string& source_path);
 
 // Check whether a file begins with Android sparse header magic 0xED26FF3A.

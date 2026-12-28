@@ -1,5 +1,12 @@
 # Gugu-YARP Wi-Fi Services for Lenovo Legion Y700 Gen 4 (TB322FC / Qualcomm Peach v2)
 
+service gugu_wifi_bringup /system/bin/sh /system/bin/gugu_wifi_bringup.sh
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
+
 service gugu_qrtr_ns /vendor/bin/qrtr-ns -f 1
     user root
     group root
@@ -14,7 +21,7 @@ service gugu_cnss_daemon /vendor/bin/cnss-daemon -n -l
 
 service wpa_supplicant /system/bin/wpa_supplicant -iwlan0 -Dnl80211 -c/tmp/recovery/wpa_supplicant.conf -O/tmp/recovery/sockets
     user root
-    group root wifi inet net_admin net_raw
+    group wifi root inet net_admin net_raw
     disabled
     oneshot
     seclabel u:r:recovery:s0
