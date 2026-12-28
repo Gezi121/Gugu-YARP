@@ -515,6 +515,7 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
     //   (A) Standalone release assets: ksud-aarch64-linux-android + *<KMI>*kernelsu*.ko (SukiSU-Nova, KernelSU-Next, KernelSU)
     //   (B) APK release assets: embeds lib/arm64-v8a/libksud.so + assets/*<KMI>*.ko (KernelSU, BakaSU)
     std::string ksud_bin;
+    std::string ksuinit_bin;
     std::string lkm_ko;
     std::string pkg_file = req.local_asset_path;
 
@@ -537,6 +538,8 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
 
       // Check for direct standalone ksud-aarch64-linux-android + KMI .ko pair FIRST!
       const ReleaseAsset* ksud_asset = nullptr;
+      const ReleaseAsset* ksud_musl_asset = nullptr;
+      const ReleaseAsset* ksuinit_asset = nullptr;
       const ReleaseAsset* ko_asset = nullptr;
       const ReleaseAsset* apk_asset = nullptr;
       std::string kmi_l = to_lower(res.kmi_detected);
@@ -545,8 +548,19 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
         std::string nl = to_lower(a.name);
         if (nl.find("ksud") != std::string::npos &&
             (nl.find("aarch64") != std::string::npos || nl.find("arm64") != std::string::npos) &&
+            nl.find("darwin") == std::string::npos && nl.find("windows") == std::string::npos &&
+            nl.find(".exe") == std::string::npos && nl.find(".sha") == std::string::npos &&
+            nl.find(".sig") == std::string::npos) {
+          if (nl.find("android") != std::string::npos) {
+            ksud_asset = &a;
+          } else if (!ksud_musl_asset) {
+            ksud_musl_asset = &a;
+          }
+        }
+        if (nl.find("ksuinit") != std::string::npos &&
+            (nl.find("aarch64") != std::string::npos || nl.find("arm64") != std::string::npos) &&
             nl.find(".sha") == std::string::npos && nl.find(".sig") == std::string::npos) {
-          ksud_asset = &a;
+          ksuinit_asset = &a;
         }
         if (nl.size() > 3 && nl.substr(nl.size() - 3) == ".ko" &&
             nl.find(kmi_l) != std::string::npos && nl.find("kernelsu") != std::string::npos &&
@@ -554,10 +568,14 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
           ko_asset = &a;
         }
         if (!apk_asset && nl.size() > 4 && nl.substr(nl.size() - 4) == ".apk" &&
-            nl.find("debug") == std::string::npos) {
+            nl.find("debug") == std::string::npos && nl.find("wear") == std::string::npos &&
+            (nl.find("arm64") != std::string::npos || nl.find("universal") != std::string::npos ||
+             (nl.find("x86") == std::string::npos && nl.find("riscv") == std::string::npos &&
+              nl.find("armeabi") == std::string::npos))) {
           apk_asset = &a;
         }
       }
+      if (!ksud_asset) ksud_asset = ksud_musl_asset;
 
       gugu_http::HttpOptions dl_opts;
       dl_opts.proxy_url = req.proxy_url;
@@ -575,6 +593,14 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
         if (!dl2.ok()) {
           res.message = "Download KMI .ko failed: " + dl2.error;
           return res;
+        }
+        if (ksuinit_asset) {
+          ksuinit_bin = wdir + "/ksuinit";
+          if (gugu_http::download_file(ksuinit_asset->download_url, ksuinit_bin, dl_opts).ok()) {
+            chmod(ksuinit_bin.c_str(), 0755);
+          } else {
+            ksuinit_bin.clear();
+          }
         }
       } else if (apk_asset) {
         pkg_file = wdir + "/" + apk_asset->name;
@@ -648,16 +674,32 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
     if (access(patched_raw.c_str(), R_OK) != 0) {
       std::string mb = find_tool("magiskboot");
       if (ksud_bin.empty() || access(ksud_bin.c_str(), X_OK) != 0 ||
-          lkm_ko.empty() || access(lkm_ko.c_str(), R_OK) != 0 || mb.empty()) {
-        res.message = "Missing patch tools (ksud=" + ksud_bin + ", lkm=" + lkm_ko +
-                      ", magiskboot=" + mb + ")";
+          lkm_ko.empty() || access(lkm_ko.c_str(), R_OK) != 0) {
+        res.message = "Missing patch tools (ksud=" + ksud_bin + ", lkm=" + lkm_ko + ")";
         return res;
       }
 
       std::string pout_dir = wdir + "/ksud_out";
       mkdir_p(pout_dir);
-      std::string patch_cmd = "'" + ksud_bin + "' boot-patch -b '" + bak_target + "' -m '" +
-                              lkm_ko + "' --magiskboot '" + mb + "' -o '" + pout_dir + "'";
+      // Probe `ksud boot-patch --help` so both KernelSU v3+ (builtin boot patcher, no --magiskboot)
+      // and legacy KernelSU v1 / KernelSU-Next / BakaSU (--magiskboot) work seamlessly!
+      std::string help_out;
+      run_cmd("'" + ksud_bin + "' boot-patch --help", &help_out);
+      std::string patch_cmd = "cd '" + pout_dir + "' && '" + ksud_bin + "' boot-patch -b '" +
+                              bak_target + "' -m '" + lkm_ko + "'";
+      if (help_out.find("--magiskboot") != std::string::npos && !mb.empty()) {
+        patch_cmd += " --magiskboot '" + mb + "'";
+      }
+      if (!ksuinit_bin.empty() && access(ksuinit_bin.c_str(), R_OK) == 0 &&
+          help_out.find("--init") != std::string::npos) {
+        patch_cmd += " --init '" + ksuinit_bin + "'";
+      }
+      if (!res.kmi_detected.empty() && help_out.find("--kmi") != std::string::npos) {
+        patch_cmd += " --kmi '" + res.kmi_detected + "'";
+      }
+      if (help_out.find("--out") != std::string::npos || help_out.find("-o,") != std::string::npos) {
+        patch_cmd += " -o '" + pout_dir + "'";
+      }
       log_line(req, "Patching " + res.target_partition + " with " + entry.display_name + "...");
       std::string pout;
       if (run_cmd(patch_cmd, &pout) != 0) {

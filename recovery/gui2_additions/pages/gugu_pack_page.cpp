@@ -117,8 +117,8 @@ void build_gugu_pack_page(const gugu_pack_page_options& options) {
   lv_obj_t* ht2 = lv_label_create(htxt);
   lv_label_set_text(
       ht2,
-      "提取当前槽位分区并打包为标准卡刷 ZIP64（永久屏蔽 devinfo / persist 防泄露 SN）。"
-      "制作前自动执行 AVB 签名校验，若发现签名异常立即高亮提醒。");
+      "提取当前槽位分区打包为标准卡刷 ZIP64（永久屏蔽 devinfo / persist 保护 SN）。"
+      "制作前自动执行 AVB 签名校验，发现异常立即高亮提醒。");
   lv_label_set_long_mode(ht2, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(ht2, lv_pct(100));
   lv_obj_set_style_text_color(ht2, metrics.secondary_text, LV_PART_MAIN);

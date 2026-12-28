@@ -58,8 +58,11 @@ on early-init
     setprop twrp.perf.uclamp_min 768
     setprop twrp.perf.cpufreq_percent 75
     setprop twrp.perf.hold_ms 500
+    chmod 1777 /tmp
+    write /proc/sys/net/ipv4/ping_group_range "0 2147483647"
     mkdir /data/local 0777 root root
     mkdir /data/local/tmp 0777 root root
+    mkdir /data/misc/dhcp 0775 root root
 
     # --- twrp-16.0: mkbootfs 0644 compensation (mode first, path second) ---
     chmod 0755 /vendor/bin/qseecomd
@@ -69,6 +72,7 @@ on early-init
     chmod 0755 /vendor/bin/qrtr-ns
     chmod 0755 /vendor/bin/cnss-daemon
     chmod 0755 /system/bin/gugu_wifi_bringup.sh
+    chmod 0755 /system/etc/dhcpcd/dhcpcd-run-hooks
     chmod 0755 /system/bin/gugu_grab_logs.sh
     chmod 0755 /system/bin/wm
     chmod 0755 /vendor/bin/prepdecrypt.sh
@@ -232,6 +236,14 @@ on fs
      # ~16s for TWRP to scan 493 vendor_dlkm modules (harmless no-op on mismatched/6.18 kernels).
      insmod /vendor/etc/spu_modules/spss_utils.ko
      insmod /vendor/etc/spu_modules/spcom.ko
+     # Start TZ/KeyMint/Haptics/Health/Wi-Fi daemons right in on-fs (eliminates the 20s wait on
+     # fox_spu_fallback so Pass-1 decrypt completes in ~4-5s with zero recovery restart!).
+     start vendor.qseecomd
+     start vendor.minkdaemon
+     start vendor.boot-qti
+     start vendor.qti.vibrator
+     start vendor.health-default
+     start gugu_wifi_bringup
      # The script waits for /dev/spcom itself (created when spcom.ko is insmodded
      # by TWRP), so starting it here is safe and overlaps with module loading.
      start fox_spu_bringup

@@ -2220,7 +2220,7 @@ def patch_i18n(rec_dir: Path) -> None:
 
 
 def patch_wifi_backend(rec_dir: Path) -> None:
-    print("==> Step 9: Enhance twrp_wifi_backend.cpp (Peach v2 bring-up, DNS file, China ping)")
+    print("==> Step 9: Enhance twrp_wifi_backend.cpp (Peach v2 bring-up, auto-scan, WPA3/WPA2, dhcpcd, China ping)")
     wb = rec_dir / "gui2" / "backend" / "twrp_wifi_backend.cpp"
     replace_once(
         wb,
@@ -2237,8 +2237,66 @@ def patch_wifi_backend(rec_dir: Path) -> None:
     )
     replace_once(
         wb,
+        '  if (!running) {\n'
+        '    std::lock_guard<std::mutex> lock(mutex_);\n'
+        '    networks_.clear();\n'
+        '    connected_.clear();\n'
+        '  }\n'
+        '  return true;',
+        '  if (!running) {\n'
+        '    std::lock_guard<std::mutex> lock(mutex_);\n'
+        '    networks_.clear();\n'
+        '    connected_.clear();\n'
+        '  } else {\n'
+        '    start_scan();\n'
+        '  }\n'
+        '  return true;',
+        "start_scan();",
+        "twrp_wifi_backend.cpp auto-scan immediately after enabling WLAN",
+    )
+    replace_once(
+        wb,
+        'void twrp_wifi_backend::run_scan() {\n'
+        '  note("Scanning for networks...\\n");',
+        'void twrp_wifi_backend::run_scan() {\n'
+        '  for (int wait_i = 0; wait_i < 25; ++wait_i) {\n'
+        '    if (access("/tmp/recovery/sockets/wlan0", F_OK) == 0) break;\n'
+        '    usleep(100000);\n'
+        '  }\n'
+        '  note("Scanning for networks...\\n");',
+        '/tmp/recovery/sockets/wlan0',
+        "twrp_wifi_backend.cpp wait for wpa_supplicant socket before scanning",
+    )
+    replace_once(
+        wb,
+        '  wpa(std::string("set_network 0 key_mgmt ") + key_management_for(security));',
+        '  if (security == wifi_security::WPA3) {\n'
+        '    wpa("set_network 0 key_mgmt SAE WPA-PSK");\n'
+        '    wpa("set_network 0 ieee80211w 1");\n'
+        '  } else {\n'
+        '    wpa(std::string("set_network 0 key_mgmt ") + key_management_for(security));\n'
+        '  }',
+        "set_network 0 key_mgmt SAE WPA-PSK",
+        "twrp_wifi_backend.cpp seamless WPA3 + mixed WPA2/WPA3 transition support",
+    )
+    replace_once(
+        wb,
+        '  note("Link established, requesting an address with dhcpcd...\\n");\n'
+        '  run(std::string("dhcpcd ") + kInterface);\n'
+        '  sleep(5);',
+        '  note("Link established, requesting an address with dhcpcd...\\n");\n'
+        '  run(std::string("mkdir -p /data/misc/dhcp && dhcpcd -t 12 -4 ") + kInterface);\n'
+        '  for (int w = 0; w < 12; ++w) {\n'
+        '    if (!first_line_of(std::string("ifconfig ") + kInterface + " | grep \'inet \'").empty()) break;\n'
+        '    usleep(500000);\n'
+        '  }',
+        "dhcpcd -t 12 -4 ",
+        "twrp_wifi_backend.cpp fast IPv4 dhcpcd lease with poll",
+    )
+    replace_once(
+        wb,
         '  note("Connected\\n");',
-        '  run("mkdir -p /tmp/recovery /etc && printf \\"nameserver 223.5.5.5\\\\nnameserver 119.29.29.29\\\\nnameserver 1.1.1.1\\\\nnameserver 8.8.8.8\\\\n\\" > /tmp/recovery/dns.conf && cp /tmp/recovery/dns.conf /etc/resolv.conf");\n'
+        '  run("mkdir -p /tmp/recovery /etc && printf \\"nameserver 223.5.5.5\\\\nnameserver 119.29.29.29\\\\nnameserver 1.1.1.1\\\\nnameserver 8.8.8.8\\\\n\\" > /tmp/recovery/dns.conf && chmod 0644 /tmp/recovery/dns.conf && cp /tmp/recovery/dns.conf /etc/resolv.conf && chmod 0644 /etc/resolv.conf");\n'
         '  note("Connected\\n");',
         "/tmp/recovery/dns.conf",
         "twrp_wifi_backend.cpp DNS config write",
@@ -3485,6 +3543,42 @@ static void show_home_page(page_transition transition) {
         print("  [ok]   gui2.cpp default tw_language -> zh_CN")
     else:
         print("  [skip] gui2.cpp default tw_language -> zh_CN (already applied)")
+
+    # Default Beijing Time (UTC+8, TAIST-8;TAIDT) so clock shows accurate local China time on boot
+    data_cpp = rec_dir / "data.cpp"
+    if data_cpp.is_file():
+        replace_once(
+            data_cpp,
+            '  persist_[TW_TIME_ZONE_VAR] = "CST6CDT,M3.2.0,M11.1.0";',
+            '  persist_[TW_TIME_ZONE_VAR] = "TAIST-8";',
+            'persist_[TW_TIME_ZONE_VAR] = "TAIST-8"',
+            "data.cpp default timezone -> Beijing Time (UTC+8)",
+        )
+        replace_once(
+            data_cpp,
+            '  persist_[TW_TIME_ZONE_GUISEL] = "CST6;CDT,M3.2.0,M11.1.0";',
+            '  persist_[TW_TIME_ZONE_GUISEL] = "TAIST-8;TAIDT";',
+            'persist_[TW_TIME_ZONE_GUISEL] = "TAIST-8;TAIDT"',
+            "data.cpp default timezone GUI selection -> UTC+8",
+        )
+        replace_once(
+            data_cpp,
+            '  persist_["tw_military_time"] = false;',
+            '  persist_["tw_military_time"] = true;',
+            'persist_["tw_military_time"] = true;',
+            "data.cpp default 24-hour military clock -> true",
+        )
+        replace_once(
+            data_cpp,
+            '  persist_["tw_language"] = TW_DEFAULT_LANGUAGE;',
+            '  persist_["tw_language"] = "zh_CN";',
+            'persist_["tw_language"] = "zh_CN";',
+            "data.cpp fresh-boot default language -> zh_CN",
+        )
+    g2_tz = g2.read_text(encoding="utf-8")
+    if '"CST6CDT,M3.2.0,M11.1.0"' in g2_tz:
+        g2.write_text(g2_tz.replace('"CST6CDT,M3.2.0,M11.1.0"', '"TAIST-8"'), encoding="utf-8", newline="\n")
+        print("  [ok]   gui2.cpp default timezone fallback -> TAIST-8")
 
 
 def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None:

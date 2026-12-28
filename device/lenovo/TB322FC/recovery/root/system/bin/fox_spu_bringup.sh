@@ -348,14 +348,25 @@ if [ "$ok" -eq 1 ]; then
     usleep 500000 2>/dev/null || sleep 1
     echo "post-bringup: keymint=$(getprop init.svc.vendor.keymint-qti)/$(getprop init.svc.vendor.keymint-spu-qti) keystore2=$(getprop init.svc.keystore2)"
     setprop twrp.spu.ready true
-    # V4.1 zero-restart fast path: if DecryptData() is actively waiting (twrp.spu.requested=1),
-    # it wakes up within 100ms and decrypts Pass 1 directly (~3s) with ZERO recovery restart!
-    if [ "$(getprop twrp.spu.requested)" = "1" ]; then
-        echo "=== SPU ready; DecryptData() waiting -> Pass-1 zero-restart fast decrypt! ==="
-        T1=$(cut -d. -f1 /proc/uptime)
-        echo "=== fox_spu_bringup done in $((T1-T0))s (zero-restart): $(getprop init.svc.vendor.spdaemon)/$(getprop init.svc.vendor.sec_nvm)/$(getprop init.svc.vendor.spu_weaver) ==="
-        exit 0
-    fi
+    # V4.1 zero-restart fast path: SPU/KeyMint/Weaver are now ready (~4-5s uptime).
+    # Give recovery's Pass-1 DecryptData() up to 10s to finish mounting /data cleanly
+    # WITHOUT prematurely restarting recovery while it is still initializing DRM/fstab!
+    w=0
+    while [ $w -lt 40 ]; do
+        if grep -q " /data " /proc/mounts || [ "$(getprop twrp.decrypt.done)" = "true" ]; then
+            T1=$(cut -d. -f1 /proc/uptime)
+            echo "=== SPU ready & Pass-1 zero-restart fast decrypt completed in $((T1-T0))s! ==="
+            exit 0
+        fi
+        if [ "$(getprop twrp.spu.requested)" = "1" ]; then
+            echo "=== SPU ready; DecryptData() active -> Pass-1 zero-restart fast decrypt! ==="
+            T1=$(cut -d. -f1 /proc/uptime)
+            echo "=== fox_spu_bringup done in $((T1-T0))s (zero-restart): $(getprop init.svc.vendor.spdaemon)/$(getprop init.svc.vendor.sec_nvm)/$(getprop init.svc.vendor.spu_weaver) ==="
+            exit 0
+        fi
+        usleep 250000 2>/dev/null || sleep 1
+        w=$((w+1))
+    done
     # One-shot restart, straight away. TWRP's only metadata-decrypt pass has
     # already run (and failed) by the time this chain is up: the wrapped key
     # cannot be exported before sp_keymaster is loaded into the SPU, so

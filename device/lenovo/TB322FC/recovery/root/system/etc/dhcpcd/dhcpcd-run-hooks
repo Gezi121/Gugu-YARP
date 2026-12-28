@@ -1,0 +1,16 @@
+#!/system/bin/sh
+# Gugu-YARP Recovery dhcpcd DNS hook: write router DNS + China/global fallback DNS
+mkdir -p /tmp/recovery /etc
+case "$reason" in
+  BOUND|RENEW|REBIND|REBOOT)
+    : > /tmp/recovery/dns.conf
+    for ns in $new_domain_name_servers; do
+      echo "nameserver $ns" >> /tmp/recovery/dns.conf
+    done
+    printf "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 1.1.1.1\nnameserver 8.8.8.8\n" >> /tmp/recovery/dns.conf
+    chmod 0644 /tmp/recovery/dns.conf 2>/dev/null || true
+    cp /tmp/recovery/dns.conf /etc/resolv.conf 2>/dev/null || true
+    chmod 0644 /etc/resolv.conf 2>/dev/null || true
+    ;;
+esac
+exit 0

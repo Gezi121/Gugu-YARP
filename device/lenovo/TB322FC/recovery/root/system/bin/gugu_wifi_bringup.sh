@@ -1,16 +1,22 @@
 #!/system/bin/sh
 # Gugu-YARP Lenovo Legion Y700 Gen 4 (TB322FC) Qualcomm Peach v2 Wi-Fi Bring-Up
-# Verified live on hardware:
-#   1. Load exact /vendor_dlkm modules.dep IPA + CNSS2 + qca_cld3_peach_v2.ko order
-#   2. Start qrtr-ns + cnss-daemon and trigger cnss-peach/fs_ready=1 for BDF/calibration
-#   3. Prepare /tmp/recovery/sockets (0777 so wpa_cli_recovery dropping to wifi user succeeds)
-#      + wpa_supplicant.conf + DNS config.
+# Live-hardware verified:
+#   1. Ensure /tmp is 1777 (so wpa_cli dropping to UID 1010 wifi can bind /tmp/wpa_ctrl_*)
+#      and /tmp/recovery/sockets is owned by 1010:1010 (so wpa_supplicant dropping to wifi
+#      can chmod/lchown its control interface cleanly without EPERM).
+#   2. Enable ICMP ping_group_range + /data/misc/dhcp for dhcpcd & connectivity test.
+#   3. Load exact /vendor_dlkm modules.dep IPA + CNSS2 + qca_cld3_peach_v2.ko order,
+#      start qrtr-ns + cnss-daemon, and trigger cnss-peach/fs_ready=1 for BDF/calibration.
 
 LOG="/tmp/gugu_wifi_bringup.log"
 log() { echo "[gugu_wifi] $*" >> "$LOG"; }
 
-mkdir -p /tmp/recovery /tmp/recovery/sockets /data/vendor/wifi/wpa/sockets /etc
-chmod 0777 /tmp/recovery /tmp/recovery/sockets
+chmod 1777 /tmp 2>/dev/null || true
+echo "0 2147483647" > /proc/sys/net/ipv4/ping_group_range 2>/dev/null || true
+
+mkdir -p /tmp/recovery /tmp/recovery/sockets /data/vendor/wifi/wpa/sockets /data/misc/dhcp /etc
+chown 1010:1010 /tmp/recovery /tmp/recovery/sockets 2>/dev/null || true
+chmod 0775 /tmp/recovery /tmp/recovery/sockets 2>/dev/null || true
 
 # Ensure wpa_supplicant.conf exists (matching twrp_wifi_backend.cpp kControlDir=/tmp/recovery/sockets)
 if [ ! -f /tmp/recovery/wpa_supplicant.conf ]; then
@@ -21,14 +27,17 @@ update_config=1
 pmf=1
 sae_pwe=2
 EOF
-  chmod 0666 /tmp/recovery/wpa_supplicant.conf
 fi
+chown 1010:1010 /tmp/recovery/wpa_supplicant.conf 2>/dev/null || true
+chmod 0666 /tmp/recovery/wpa_supplicant.conf 2>/dev/null || true
 
 # Default DNS config (updated again after dhcpcd acquires IP)
 if [ ! -f /tmp/recovery/dns.conf ]; then
   printf "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /tmp/recovery/dns.conf
-  cp /tmp/recovery/dns.conf /etc/resolv.conf 2>/dev/null || true
 fi
+chmod 0644 /tmp/recovery/dns.conf 2>/dev/null || true
+cp /tmp/recovery/dns.conf /etc/resolv.conf 2>/dev/null || true
+chmod 0644 /etc/resolv.conf 2>/dev/null || true
 
 # Fast-path: if wlan0 is already registered (from boot bring-up), bring link up & return instantly!
 if [ -d /sys/class/net/wlan0 ]; then
