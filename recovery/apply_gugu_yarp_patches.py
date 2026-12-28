@@ -134,6 +134,30 @@ def patch_aurora_glass_theme(rec_dir: Path) -> None:
     print("==> Step 3: Apply Flagship OEM Theme (Obsidian Titanium & Porcelain + Multi-Weight HarmonyOS Sans)")
     gui2 = rec_dir / "gui2"
 
+    # 3.0a Unlock true 120Hz LVGL rendering cadence (8ms refresh period & 8ms idle wakeup)
+    replace_once(
+        gui2 / "lv_conf.h",
+        "#if defined(TW_FRAMERATE) && TW_FRAMERATE > 0\n"
+        "#define LV_DEF_REFR_PERIOD (1000 / TW_FRAMERATE)\n"
+        "#else\n"
+        "#define LV_DEF_REFR_PERIOD 16\n"
+        "#endif",
+        "#if defined(TW_FRAMERATE) && TW_FRAMERATE > 0\n"
+        "#define LV_DEF_REFR_PERIOD (1000 / TW_FRAMERATE)\n"
+        "#else\n"
+        "#define LV_DEF_REFR_PERIOD 8\n"
+        "#endif",
+        "#define LV_DEF_REFR_PERIOD 8",
+        "lv_conf.h 120Hz default LV_DEF_REFR_PERIOD (8ms)",
+    )
+    replace_once(
+        gui2 / "app" / "gui2_loop.cpp",
+        "if (delay_ms == LV_NO_TIMER_READY || delay_ms > 50) delay_ms = 10;",
+        "if (delay_ms == LV_NO_TIMER_READY || delay_ms > 50) delay_ms = 8;",
+        "delay_ms = 8;",
+        "gui2_loop.cpp 120Hz 8ms frame wakeup cap",
+    )
+
     # 3.0b Boost TinyTTF glyph & kerning cache 8x (256 -> 2048/1024) to eliminate CJK raster stall!
     replace_once(
         gui2 / "lv_conf.h",
@@ -510,13 +534,162 @@ constexpr const char* kTerminalFontPath = "/res/fonts/DroidSansMono.ttf";
         "icon_card.cpp restrained tinted squircle badge",
     )
 
-    # 3d. page_scaffold.cpp — Gugu-YARP 2.0.0 + transparent content backdrop
+    # 3d. page_scaffold.{h,cpp} & page_host.{h,cpp} — Gugu-YARP 2.0.0 + top-left subpage Back button!
+    replace_once(
+        gui2 / "shell" / "page_scaffold.h",
+        "page_scaffold_result build_page_scaffold(lv_obj_t* page_layer, const gui2_core::ui_metrics& metrics,\n"
+        "                                         const char* title, const char* summary,\n"
+        "                                         int bottom_reserved = 0);",
+        "page_scaffold_result build_page_scaffold(lv_obj_t* page_layer, const gui2_core::ui_metrics& metrics,\n"
+        "                                         const char* title, const char* summary,\n"
+        "                                         int bottom_reserved = 0,\n"
+        "                                         lv_event_cb_t back_callback = nullptr,\n"
+        "                                         lv_event_cb_t press_guard_callback = nullptr);",
+        "lv_event_cb_t back_callback = nullptr",
+        "page_scaffold.h optional top-left back_callback",
+    )
+    replace_once(
+        gui2 / "shell" / "page_scaffold.cpp",
+        '#include "core/ui_helpers.h"',
+        '#include "components/icon.h"\n#include "core/ui_helpers.h"\n#include "gui2_svg_assets.h"',
+        "gui2_svg_assets.h",
+        "page_scaffold.cpp include icon & svg assets",
+    )
     replace_once(
         gui2 / "shell" / "page_scaffold.cpp",
         'constexpr const char* kVersionText = "4.0.0";',
         'constexpr const char* kVersionText = "Gugu-YARP 2.0.0";',
         "Gugu-YARP 2.0.0",
         "page_scaffold.cpp version branding",
+    )
+    replace_once(
+        gui2 / "shell" / "page_scaffold.cpp",
+        """page_scaffold_result build_page_scaffold(lv_obj_t* page_layer, const gui2_core::ui_metrics& metrics,
+                                         const char* title, const char* summary,
+                                         int bottom_reserved) {
+  page_scaffold_result result;
+  if (page_layer == nullptr) return result;
+
+  result.heading = lv_obj_create(page_layer);
+  lv_obj_set_pos(result.heading, metrics.content_left, metrics.heading_top);
+  const int heading_height = summary != nullptr ? metrics.heading_height :
+      metrics.brand_font->line_height + gui2_core::ui_px(14);
+  lv_obj_set_size(result.heading, metrics.content_width, heading_height);
+  gui2_core::set_surface_style(result.heading, metrics.background, LV_OPA_TRANSP);
+  const int heading_pad_left = gui2_core::ui_px(10);
+  lv_obj_set_style_pad_all(result.heading, 0, LV_PART_MAIN);
+  lv_obj_set_style_pad_left(result.heading, heading_pad_left, LV_PART_MAIN);
+  gui2_core::disable_scrolling(result.heading);
+
+  lv_obj_t* title_label = lv_label_create(result.heading);
+  lv_label_set_text(title_label, title);
+  lv_obj_align(title_label, LV_ALIGN_TOP_LEFT, 0, gui2_core::ui_px(2));
+  lv_obj_set_style_text_color(title_label, metrics.primary_text, LV_PART_MAIN);
+  lv_obj_set_style_text_font(title_label, metrics.brand_font, LV_PART_MAIN);
+
+  if (summary != nullptr) {
+    result.summary = lv_label_create(result.heading);
+    lv_label_set_text(result.summary, summary);
+    lv_obj_align(result.summary, LV_ALIGN_BOTTOM_LEFT, 0, -gui2_core::ui_px(6));
+    lv_obj_set_style_text_color(result.summary, metrics.secondary_text, LV_PART_MAIN);
+    lv_obj_set_style_text_font(result.summary, metrics.status_font, LV_PART_MAIN);
+  }""",
+        """page_scaffold_result build_page_scaffold(lv_obj_t* page_layer, const gui2_core::ui_metrics& metrics,
+                                         const char* title, const char* summary,
+                                         int bottom_reserved, lv_event_cb_t back_callback,
+                                         lv_event_cb_t press_guard_callback) {
+  page_scaffold_result result;
+  if (page_layer == nullptr) return result;
+
+  result.heading = lv_obj_create(page_layer);
+  lv_obj_set_pos(result.heading, metrics.content_left, metrics.heading_top);
+  const int heading_height = summary != nullptr ? metrics.heading_height :
+      metrics.brand_font->line_height + gui2_core::ui_px(14);
+  lv_obj_set_size(result.heading, metrics.content_width, heading_height);
+  gui2_core::set_surface_style(result.heading, metrics.background, LV_OPA_TRANSP);
+  const int heading_pad_left = back_callback != nullptr ? 0 : gui2_core::ui_px(10);
+  lv_obj_set_style_pad_all(result.heading, 0, LV_PART_MAIN);
+  lv_obj_set_style_pad_left(result.heading, heading_pad_left, LV_PART_MAIN);
+  gui2_core::disable_scrolling(result.heading);
+
+  int title_left = 0;
+  if (back_callback != nullptr) {
+    const int btn_sz = std::clamp(metrics.brand_font->line_height, gui2_core::ui_px(80),
+                                  gui2_core::ui_px(104));
+    const int btn_top = std::max(0, (metrics.brand_font->line_height - btn_sz) / 2 + gui2_core::ui_px(2));
+    lv_obj_t* back_btn = lv_obj_create(result.heading);
+    lv_obj_set_size(back_btn, btn_sz, btn_sz);
+    lv_obj_set_pos(back_btn, 0, btn_top);
+    lv_obj_set_clickable(back_btn, true);
+    lv_obj_set_style_radius(back_btn, btn_sz / 2, LV_PART_MAIN);
+    gui2_core::set_surface_style(back_btn, metrics.card_color);
+    lv_obj_set_style_bg_color(back_btn, gui2_core::tinted(metrics.card_color, 24), LV_STATE_PRESSED);
+    gui2_core::set_card_shadow(back_btn);
+    gui2_core::disable_scrolling(back_btn);
+    if (press_guard_callback != nullptr)
+      lv_obj_add_event_cb(back_btn, press_guard_callback, LV_EVENT_ALL, nullptr);
+    lv_obj_add_event_cb(back_btn, back_callback, LV_EVENT_CLICKED, nullptr);
+
+    const int icon_sz = btn_sz * 54 / 100;
+    lv_obj_t* art = gui2_components::create_svg_image(back_btn, &kGui2IconBack, icon_sz, icon_sz);
+    gui2_components::tint_on_surface(art, metrics.primary_text);
+    lv_obj_center(art);
+    title_left = btn_sz + gui2_core::ui_px(24);
+  }
+
+  const int title_w = std::max(1, metrics.content_width - heading_pad_left - title_left);
+  lv_obj_t* title_label = lv_label_create(result.heading);
+  lv_label_set_text(title_label, title);
+  lv_label_set_long_mode(title_label, LV_LABEL_LONG_CLIP);
+  lv_obj_set_width(title_label, title_w);
+  lv_obj_align(title_label, LV_ALIGN_TOP_LEFT, title_left, gui2_core::ui_px(2));
+  lv_obj_set_style_text_color(title_label, metrics.primary_text, LV_PART_MAIN);
+  lv_obj_set_style_text_font(title_label, metrics.brand_font, LV_PART_MAIN);
+
+  if (summary != nullptr) {
+    result.summary = lv_label_create(result.heading);
+    lv_label_set_text(result.summary, summary);
+    lv_label_set_long_mode(result.summary, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(result.summary, title_w);
+    lv_obj_align(result.summary, LV_ALIGN_BOTTOM_LEFT, title_left, -gui2_core::ui_px(6));
+    lv_obj_set_style_text_color(result.summary, metrics.secondary_text, LV_PART_MAIN);
+    lv_obj_set_style_text_font(result.summary, metrics.status_font, LV_PART_MAIN);
+  }""",
+        "lv_obj_t* back_btn = lv_obj_create(result.heading);",
+        "page_scaffold.cpp top-left circular subpage Back button",
+    )
+    replace_once(
+        gui2 / "shell" / "page_host.h",
+        "  page_scaffold_result build(\n"
+        "      const char* title, const char* summary, int bottom_reserved = 0,\n"
+        "      gui2_core::page_transition transition = gui2_core::page_transition::NONE,\n"
+        "      bool with_fade = true);",
+        "  page_scaffold_result build(\n"
+        "      const char* title, const char* summary, int bottom_reserved = 0,\n"
+        "      gui2_core::page_transition transition = gui2_core::page_transition::NONE,\n"
+        "      bool with_fade = true, lv_event_cb_t back_callback = nullptr,\n"
+        "      lv_event_cb_t press_guard_callback = nullptr);",
+        "lv_event_cb_t back_callback = nullptr",
+        "page_host.h forward top-left back_callback",
+    )
+    replace_once(
+        gui2 / "shell" / "page_host.cpp",
+        "page_scaffold_result page_host::build(const char* title, const char* summary, int bottom_reserved,\n"
+        "                                      gui2_core::page_transition transition, bool with_fade) {",
+        "page_scaffold_result page_host::build(const char* title, const char* summary, int bottom_reserved,\n"
+        "                                      gui2_core::page_transition transition, bool with_fade,\n"
+        "                                      lv_event_cb_t back_callback,\n"
+        "                                      lv_event_cb_t press_guard_callback) {",
+        "lv_event_cb_t back_callback,",
+        "page_host.cpp build signature with back_callback",
+    )
+    replace_once(
+        gui2 / "shell" / "page_host.cpp",
+        "  result = build_page_scaffold(new_page, *metrics_, title, summary, bottom_reserved);",
+        "  result = build_page_scaffold(new_page, *metrics_, title, summary, bottom_reserved,\n"
+        "                               back_callback, press_guard_callback);",
+        "back_callback, press_guard_callback);",
+        "page_host.cpp pass back_callback to build_page_scaffold",
     )
     replace_once(
         gui2 / "shell" / "page_scaffold.cpp",
@@ -2218,6 +2391,55 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
         "                page_transition::POP);",
         "page_router.current() == page_kind::GUGU_ABOUT",
         "gui2.cpp back navigation",
+    )
+    replace_once(
+        g2,
+        "static void navigation_event_cb(lv_event_t* event) {",
+        "static void header_back_event_cb(lv_event_t* event) {\n"
+        "  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;\n"
+        "  close_quick_menu();\n"
+        "  if (hardware != nullptr) hardware->vibrate(gui2_backend::haptic_channel::BUTTON);\n"
+        "  navigate_back();\n"
+        "}\n\n"
+        "static void navigation_event_cb(lv_event_t* event) {",
+        "static void header_back_event_cb",
+        "gui2.cpp header top-left back button callback",
+    )
+    replace_once(
+        g2,
+        "  const auto scaffold =\n"
+        "      page_host.build(title, summary, reserved, transition, !page_is_progress(page));",
+        "  const bool show_top_back =\n"
+        "      !is_home && keeps_navigation &&\n"
+        "      (settings == nullptr || settings->get_int(\"tw_gugu_top_back_btn\", 1) != 0);\n"
+        "  const auto scaffold = page_host.build(\n"
+        "      title, summary, reserved, transition, !page_is_progress(page),\n"
+        "      show_top_back ? header_back_event_cb : nullptr,\n"
+        "      show_top_back ? press_cancel_guard_cb : nullptr);",
+        "tw_gugu_top_back_btn",
+        "gui2.cpp show top-left Back button on all subpages",
+    )
+    replace_once(
+        g2,
+        '  add(text.appearance_title, text.swap_navigation, "tw_gui2_swap_navigation");',
+        '  add(text.appearance_title, text.swap_navigation, "tw_gui2_swap_navigation");\n'
+        '  if (general_settings_count < std::size(general_settings_items))\n'
+        '    general_settings_items[general_settings_count++] = {\n'
+        '        nullptr, "子页面左上角显示返回按钮", "tw_gugu_top_back_btn",\n'
+        '        flag("tw_gugu_top_back_btn", 1) != 0 };',
+        '"子页面左上角显示返回按钮"',
+        "gui2.cpp General Settings toggle for top-left Back button",
+    )
+    replace_once(
+        g2,
+        '  if (strcmp(item.key, "tw_gui2_swap_navigation") == 0)\n'
+        '    gui2_shell::set_bottom_navigation_swapped(navigation_view, ui, wanted);',
+        '  if (strcmp(item.key, "tw_gui2_swap_navigation") == 0)\n'
+        '    gui2_shell::set_bottom_navigation_swapped(navigation_view, ui, wanted);\n'
+        '  if (strcmp(item.key, "tw_gugu_top_back_btn") == 0)\n'
+        '    navigate_to(page_kind::GENERAL_SETTINGS, nullptr, page_transition::REPLACE);',
+        'strcmp(item.key, "tw_gugu_top_back_btn") == 0',
+        "gui2.cpp live-refresh when toggling top-left Back button",
     )
     replace_once(
         g2,

@@ -54,6 +54,10 @@ on early-init
     setprop service.adb.root 1
     setprop ro.adb.secure 0
     setprop persist.sys.usb.config adb
+    # 120Hz smooth LVGL UI boost parameters for SM8750P Oryon cores
+    setprop twrp.perf.uclamp_min 768
+    setprop twrp.perf.cpufreq_percent 75
+    setprop twrp.perf.hold_ms 500
     mkdir /data/local 0777 root root
     mkdir /data/local/tmp 0777 root root
 

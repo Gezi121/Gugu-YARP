@@ -115,7 +115,7 @@ TW_USE_TOOLBOX                := true
 # TWRP display
 TW_BRIGHTNESS_PATH      := /sys/class/backlight/panel0-backlight/brightness
 TW_DEFAULT_BRIGHTNESS   := 1000
-TW_FRAMERATE            := 60
+TW_FRAMERATE            := 120
 TW_MAX_BRIGHTNESS       := 2047
 # NOTE: do NOT set TW_SCREEN_BLANK_ON_BOOT - it drives panel brightness to 0 on
 # startup, which on this device looks exactly like a dead/black recovery while

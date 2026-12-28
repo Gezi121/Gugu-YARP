@@ -99,6 +99,8 @@ struct ShellFrame {
   lv_obj_t* content = nullptr;
 };
 
+void dummy_back_cb(lv_event_t*) {}
+
 ShellFrame setup_shell(gui2_theme::font_manager& fonts, bool dark, const char* title,
                        const char* summary, bool home_active, int bottom_reserved = 0) {
   lv_obj_clean(lv_layer_top());
@@ -124,7 +126,8 @@ ShellFrame setup_shell(gui2_theme::font_manager& fonts, bool dark, const char* t
 
   auto sc = gui2_shell::build_page_scaffold(
       base.page_layer, gui2_core::ui, title, summary,
-      bottom_reserved > 0 ? bottom_reserved : gui2_core::navigation_safe_area());
+      bottom_reserved > 0 ? bottom_reserved : gui2_core::navigation_safe_area(),
+      home_active ? nullptr : dummy_back_cb, nullptr);
 
   gui2_shell::create_navigation_fade(lv_screen_active(), gui2_core::ui);
   gui2_shell::create_bottom_navigation(lv_screen_active(), gui2_core::ui, home_active, nullptr,
