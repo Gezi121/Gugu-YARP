@@ -126,20 +126,29 @@ done
 # Immediately unmount temp dlkm mountpoints right after insmod (modules live in kernel RAM!)
 cleanup_dlkm
 
-# Trigger CNSS Peach v2 calibration/BDF load (required in Recovery where vendor init doesn't write fs_ready)
+# Trigger CNSS Peach v2 calibration/BDF load ONCE (required in Recovery where vendor init doesn't write fs_ready)
 for fsr in /sys/devices/platform/soc/b0000000.qcom,cnss-peach/fs_ready /sys/devices/platform/soc/*.qcom,cnss*/fs_ready; do
   if [ -w "$fsr" ]; then
     echo 1 > "$fsr" 2>>"$LOG" || true
     log "Wrote 1 -> $fsr"
+    break
   fi
 done
 
-# Wait up to 10s for wlan0 netdev to register
+# Wait up to 22s for wlan0 netdev to register: first cold Peach v2 RF calibration takes ~8.3s +
+# mission-mode re-probe ~1.3s + module load ~1.5s = ~11.1s total on TB322FC!
 i=0
-while [ "$i" -lt 50 ]; do
+while [ "$i" -lt 110 ]; do
   if [ -d /sys/class/net/wlan0 ]; then
-    ifconfig wlan0 up 2>>"$LOG" || ip link set wlan0 up 2>>"$LOG" || true
-    log "wlan0 is UP!"
+    u=0
+    while [ "$u" -lt 5 ]; do
+      if ifconfig wlan0 up 2>>"$LOG" || ip link set wlan0 up 2>>"$LOG"; then
+        break
+      fi
+      sleep 0.2
+      u=$((u + 1))
+    done
+    log "wlan0 is UP after $((i * 200))ms!"
     break
   fi
   sleep 0.2

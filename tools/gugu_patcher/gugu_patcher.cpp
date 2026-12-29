@@ -127,8 +127,14 @@ bool ko_vermagic_matches_kmi(const std::string& vermagic, const std::string& kmi
   std::string kern_ver = kmi.substr(dash + 1);    // e.g. "6.6" or "6.18"
   bool kern_ok = (vermagic.find(kern_ver + ".") != std::string::npos ||
                   vermagic.find(kern_ver + "-") != std::string::npos);
-  bool and_ok = (vermagic.find(android_ver) != std::string::npos);
-  return kern_ok && and_ok;
+  if (!kern_ok) return false;
+  // Note: official tiann/KernelSU v3.3.2 android17-6.18 LKM uses vermagic
+  // "6.18.32-4k-g47cc22554442-dirty ..." (omitting "android17" in vermagic!).
+  // Only enforce android_ver substring match when vermagic actually carries "android<N>".
+  if (vermagic.find("android") != std::string::npos) {
+    return vermagic.find(android_ver) != std::string::npos;
+  }
+  return true;
 }
 
 bool parse_newc_cpio_names(const std::string& cpio_path, std::set<std::string>* names_out) {

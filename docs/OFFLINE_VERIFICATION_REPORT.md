@@ -3,7 +3,7 @@
 > **目标设备**：联想拯救者 Y700 四代（`TB322FC` / `elden` / SM8750P，8.8" `1904×3040` @ `120 FPS`）  
 > **构建日期**：2026-12-30  
 > **构建目标**：`twrp_TB322FC-bp2a-eng` (`recoveryimage`)  
-> **验证范围**：已完成 **5 阶段离线 ARM64 全量审计 + 真机（锁 BL 绿锁 · Android 17 / Linux 6.18.70 & Linux 6.6.139 双内核）验收 + 本轮深度离线加固（V4.1 解密 4 处偶发竞态根治、GitHub 一键修补 6 步全检闭环、9008 拓扑锁、6.18 电池 ADSP 适配）与官方 `avbtool.py` 全链复检**。
+> **验证范围**：已完成 **5 阶段离线 ARM64 全量审计 + 真机（锁 BL 绿锁 · Android 17 / Linux 6.18.70 & Linux 6.6.139 双内核）全功能终验（7/7 连续冷热启解密压测、未解密格式化 Data 零残留 `dlkm` 挂载验证、冷启 Peach v2 Wi-Fi 首次免密自动直连、`tiann/KernelSU v3.3.2` `android17-6.18` 6 步实机闭环、6.18 `remoteproc1` 双电芯熔断读取、底栏「关于」与 58 处补丁全量静态审计）+ 官方 `avbtool.py` 全链复检**。
 
 ---
 
@@ -13,8 +13,8 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `583f971e0eb74836271cf89b12b9350847d9d2e82f9104bc799d10877623b0e7` |
-| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `original_image_size = 57,757,696 B / 55.08 MiB`) |
+| **SHA-256** | `bca8b108c0c4252dbc1e1bef4a59729292bf5fb853debae4e75b48bf247b00bb` |
+| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `original_image_size = 57,757,696 B / 55.08 MiB`, `ramdisk = 57,753,163 B`) |
 | **Ramdisk 压缩** | LZ4（共计 `968` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
 | **通用 SPL 覆盖** | `os_version = 99.87.36` · `security_patch = 2099-12-31`（跨 A16 / A17 免 KeyMint 降级报错） |
@@ -112,16 +112,16 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5775769
 | :--- | :---: | :--- |
 | **锁 BL 绿锁直启 & 双内核兼容** | **PASS** | `recovery_a` 与现行 `vbmeta_a` 链式公钥精确匹配（`loc=1, key=2597c218`），全分区 SHA-256 回读一致；消除 `init.recovery.qcom.rc` `on fs` 同步拉起 ADSP 引发的 **6.6 内核 72 秒卡一屏死锁**（拆分为独立异步服务 `system/bin/gugu_adsp_bringup.sh` 按 `*adsp*` 名称自适应匹配 `remoteproc0/1`），6.6.139 实机 `adsp.mdt` 加载耗时从 `61,661ms` 超时降至 **`2.5ms` / `1.67s` 就绪**，亮屏时间从 `72.75s` 骤降至 **`6.99s`**（提速超 10 倍） |
 | **A16 / A17 全量 V4.1 解密引擎（含锁屏密码）** | **PASS** | 完整融合 V4.1 解密底座：新增开源原生 `fox_spu_check`（实查全部 7 个 AIDL Binder 接口）、新增 `fox_crypto_select.sh`（只读挂载活跃槽位 `vendor/build.prop` 严格单选 SPU/TEE Gatekeeper 消除双服务抢占）、修复 `ueventd.rc` `/dev/dma_heap/*` 永久 `0660`、修复 `init.recovery.qcom.rc` `/firmware` 空格挂载语法与严禁 B 槽回退 `modem_a`、`vendor.boot-qti` 留在 `on fs` 消除 `IBootControl` 循环等待、`DecryptData()` 90 秒无死锁等待 + `macchiato -11` 放行；实机 Linux 6.6.139 冷启 **`4s` 内完成 SPU/7-AIDL 就绪**，`gk_spu=running` 单 Gatekeeper，输入锁屏密码零重启一次解开 `/data`（`Starting TWRP = 1`，`Killing pid = 0`） |
-| **物理电源键真息屏 / 唤醒 & 底栏高亮** | **PASS** | 反汇编实机 `msm_drm.ko` 确认 `aw99706a` 驱动忽略 `brightness=0` 仅在 DRM disable 时闭背光；移除 `TW_NO_SCREEN_BLANK` 启用原子 DRM `gr_fb_blank`，实机实测按电源键触发 `aw99706a close backlight, autosuspend 0` (`dpms=Off, bl=0`)，息屏误触保持 `Off`，再次按键恢复 `bl=1000` 并进入「滑动以解锁」；底栏图标按当前页面实时切换高亮胶囊与钴蓝着色 |
-| **AVB 签名中心（多选 1 份 vbmeta + 真爆红拓扑实时体检 + 6 层防呆）** | **PASS** | 「分区签名」支持 8 大分区多选共用 1 份 `vbmeta`、随分区自动切换签名并灰显禁用不支持项、三段式本地文件栏与错选镜像防呆拦截；**重构「实时状态」真爆红体检引擎**：全量审计 `vbmeta` 自身链式拓扑（强制 `recovery:1 / vbmeta_system:2 / boot:3` 链式、硬拦截任意 `loc > 3` 越界槽位、`flags != 0`、`vbmeta_system` 链公钥失配及跨分区错刷文件头），联动首页引导校验胶囊、重启前预警与「一键修复异常分区」拓扑恢复（离线单测验证 `boot→hash`、`init_boot→loc4`、`flags=2`、跨分区错刷全部实时报红 `RISK`，Google 官方 `avbtool.py verify_image` 6 分区全过） |
-| **Qualcomm Peach v2 Wi-Fi（含系统已保存热点只读免密同步）** | **PASS** | 新增纯只读 `gugu_wifi_store.h`：`/data` 解密后自动解析 `WifiConfigStore.xml`（兼容中文 UTF-8 十六进制 SSID、XML 转义、WPA2/WPA3/Open，跳过企业 EAP、识别 `<EncryptedData>` 加密项且绝不向磁盘写入密码），扫描时置顶已保存热点并支持一键/自动免密直连 |
-| **GitHub 在线修补 + 一键 AVB 签名（6 步端到端校验闭环）** | **PASS** | 全面加固 6 步闭环：① `magiskboot` 实拆解压 `boot` 检测真实系统 KMI（根治 6.18 压缩内核误读 Recovery `/proc/version` 导致拉错 6.6 `.ko` 无 Root 问题）并校验源镜像文件头；② 校验下载字节数与 ELF/ZIP 魔数、修复 CN 镜像重定向与快速切源，并核验 `.ko` `vermagic` 与实测 KMI 一致；③ 修补后强制验证 SHA-256 变更并用 `magiskboot` + 纯 C++ CPIO 解析深检 `ramdisk.cpio`（`init` + `kernelsu.ko`/`init.real`）及 APatch `KP11` / AK3 内核，彻底杜绝空修补；④ UI 与后端双层按目标分区自动锁定安全 AVB 模式（`boot`→链式、`init_boot`→非链）并灰显禁用不兼容项，且强制通过父子交叉验签 + 主 `vbmeta` 拓扑终检；⑤ 刷盘采用逐字节 SHA-256 回读核验（异常自动从备份回滚）；⑥ 刷后直读实盘 UFS 复核 `SAFE_GREEN`（离线 5 组单元测试 + `avbtool.py` 全通） |
-| **V4.1 解密偶发竞态深度加固** | **PASS** | 对齐 V4.1 全部 11 项加密二进制/manifest 逐字节一致，并根治 4 处偶发竞态：① 移除 `init.recovery.qcom.rc` `twrp.modules.loaded` 阶段并发拉起 `gugu_wifi_bringup`（消除 22 个 WLAN/IPA/CNSS2 模块与 `fs_ready=1` 抢占 `ueventd`/GLINK/SPU）；② `fox_spu_bringup.sh` 收到 `macchiato -11` 后留出 4 秒平稳窗口等待其余 SP App 收尾；③ `fox_spu_check --hals` 先等 6 大硬件 HAL 发布完毕再启动 `keystore2`，并执行 0.5 秒间隔双次稳定性复核；④ `partitionmanager.cpp` 重试增加 50ms 防属性合并 + `ctl.start` 兜底，且 `fox_spu_bringup.sh` 补齐 `/tmp/fox-dlkm` 临时只读加载兜底 |
-| **未解密状态格式化 Data 根治（`E:Unable to unmap dynamic partitions.`）** | **PASS** | 修复 `gugu_wifi_bringup.sh` 挂载 `system_dlkm / vendor_dlkm` 后未卸载导致 `UnmapSuperDevices()` 解除映射触发 `EBUSY` 的根因：① 改用私有 `/tmp/gugu_wifi_{sys,vnd}_dlkm` + `trap cleanup_dlkm EXIT` 驱动加载后即刻卸载；② `partitionmanager.cpp` `UnmapSuperDevices()` 删除 dm 前反向扫描 `/proc/mounts` 清理全部残留动态分区挂载并 5 次重试；③ `CheckPendingMerges()` 当 `UpdateState::None`（无待合并 Virtual A/B OTA）时绝不阻断格式化 Data |
+| **物理电源键真息屏 / 唤醒 & 底栏高亮（含「关于」入口）** | **PASS** | 反汇编实机 `msm_drm.ko` 确认 `aw99706a` 驱动忽略 `brightness=0` 仅在 DRM disable 时闭背光；移除 `TW_NO_SCREEN_BLANK` 启用原子 DRM `gr_fb_blank`，实机实测按电源键触发 `aw99706a close backlight, autosuspend 0` (`dpms=Off, bl=0`)，息屏误触保持 `Off`，再次按键恢复 `bl=1000` 并进入「滑动以解锁」；通过全量 58 处补丁静态审计修复 `apply_gugu_yarp_patches.py` 3 处幂等标记冲突（底栏「关于 `(i)`」点击响应、WLAN 已连接状态与路由器 DNS 保留、中文 metadata 解密屏幕报错），真机实测点击底栏 `(i)` 一触即达关于页并点亮钴蓝选中胶囊 |
+| **AVB 签名中心（多选 1 份 vbmeta + 真爆红拓扑实时体检 + 6 层防呆）** | **PASS** | 「分区签名」支持 8 大分区多选共用 1 份 `vbmeta`、随分区自动切换签名并灰显禁用不支持项、三段式本地文件栏与错选镜像防呆拦截；**重构「实时状态」真爆红体检引擎**：全量审计 `vbmeta` 自身链式拓扑（强制 `recovery:1 / vbmeta_system:2 / boot:3` 链式、硬拦截任意 `loc > 3` 越界槽位、`flags != 0`、`vbmeta_system` 链公钥失配及跨分区错刷文件头），真机实测 `gugu_avb scan _a` 7/7 `SAFE_GREEN`，多选 `init_boot + vendor_boot` 自动切换非链并灰显划掉不支持项（离线单测验证 `boot→hash`、`init_boot→loc4`、`flags=2`、跨分区错刷全部实时报红 `RISK`，Google 官方 `avbtool.py verify_image` 6 分区全过） |
+| **Qualcomm Peach v2 Wi-Fi（冷启首次可用 + 系统已保存热点只读免密同步）** | **PASS** | 新增纯只读 `gugu_wifi_store.h`：`/data` 解密后自动解析 `WifiConfigStore.xml`（兼容中文 UTF-8 十六进制 SSID、XML 转义、WPA2/WPA3/Open，跳过企业 EAP、识别 `<EncryptedData>` 加密项且绝不向磁盘写入或日志打印密码）；实机捕获冷启动首次 RF 校准需 `8.26s`（总计 `~10–11s`）根因后，去重 `fs_ready` 写入、将 `wlan0` 等待提至 `22s`、`ifconfig wlan0 up` 5 次重试并将 `wpa_supplicant` 套接字等待提至 `4s`；实机冷启首次拨动 WLAN 开关 `10s` `wlan0` 就绪、`17s` 自动免密连入系统已保存 WPA3 热点，界面显示蓝色「已连接」横幅并注入路由器 DNS |
+| **GitHub 在线修补 + 一键 AVB 签名（6 步端到端真机闭环）** | **PASS** | 全面加固 6 步闭环并真机 `Linux 6.18.70` 实测 12 秒跑通全链：① `magiskboot` 实拆解压 `boot` 实测 `android17-6.18` KMI（根治 6.18 压缩内核误读 Recovery `/proc/version` 导致拉错 6.6 `.ko` 无 Root 问题）并校验源镜像头；② 校验下载字节数与 ELF/ZIP 魔数、修复 CN 镜像重定向与快速切源，并修复官方 `tiann/KernelSU v3.3.2` `android17-6.18_kernelsu.ko` 的 `vermagic`（`6.18.32-4k-...` 不含字面量 `android17`）兼容核验；③ 修补后强制验证 SHA-256 变更并用 `magiskboot` + 纯 C++ CPIO 解析深检 `ramdisk.cpio`（真机实测 `init + kernelsu.ko, 共 30 项`）及 APatch `KP11` / AK3 内核，彻底杜绝空修补；④ UI 与后端双层按目标分区自动锁定安全 AVB 模式（`boot`→链式、`init_boot`→非链）并灰显禁用不兼容项，且强制通过父子交叉验签 + 主 `vbmeta` 拓扑终检；⑤ 刷盘/导出均执行逐字节 SHA-256 回读核验（刷盘异常自动回滚）；⑥ 真机导出镜像经 `gugu_avb verify-pair` 复核 `NON-CHAINED INLINE HASH OK`（`SAFE_GREEN`） |
+| **V4.1 解密偶发竞态深度加固（7/7 连续压测）** | **PASS** | 对齐 V4.1 全部 11 项加密二进制/manifest 逐字节一致，并根治 4 处偶发竞态：① 移除 `init.recovery.qcom.rc` `twrp.modules.loaded` 阶段并发拉起 `gugu_wifi_bringup`（消除 22 个 WLAN/IPA/CNSS2 模块与 `fs_ready=1` 抢占 `ueventd`/GLINK/SPU）；② `fox_spu_bringup.sh` 收到 `macchiato -11` 后留出 4 秒平稳窗口等待其余 SP App 收尾；③ `fox_spu_check --hals` 先等 6 大硬件 HAL 发布完毕再启动 `keystore2`，并执行 0.5 秒间隔双次稳定性复核；④ `partitionmanager.cpp` 重试增加 50ms 防属性合并 + `ctl.start` 兜底，且补齐 `/tmp/fox-dlkm` 临时只读加载兜底；**真机 6.18.70 实测连续 7 轮（Android↔Rec 交替）解密 7/7 = 100% 一次通过**（`twrp.spu.ready=true`、`FOX_SPU_CHECK_RC=0`、`Starting TWRP = 1`、`Killing pid = 0`、单 `vendor.gatekeeper_spu=running`） |
+| **未解密状态格式化 Data 根治（`E:Unable to unmap dynamic partitions.`）** | **PASS** | 修复 `gugu_wifi_bringup.sh` 挂载 `system_dlkm / vendor_dlkm` 后未卸载导致 `UnmapSuperDevices()` 解除映射触发 `EBUSY` 的根因：① 改用私有 `/tmp/gugu_wifi_{sys,vnd}_dlkm` + `trap cleanup_dlkm EXIT` 驱动加载后即刻卸载；② `partitionmanager.cpp` `UnmapSuperDevices()` 删除 dm 前反向扫描 `/proc/mounts` 清理全部残留动态分区挂载并 5 次重试；③ `CheckPendingMerges()` 当 `UpdateState::None`（无待合并 Virtual A/B OTA）时绝不阻断格式化 Data；**真机实测开机前后与开启 Wi-Fi 后全程保持 `ZERO_LINGERING_DLKM_MOUNTS`（0 个残留动态分区挂载）** |
 | **纯净无配置首启（中文 + 北京时间）** | **PASS** | 删除 `.twrp_settings` 零配置首启直接呈现 100% 简体中文界面与 24 小时制北京时间（`TAIST-8` UTC+8，`tw_military_time=true`） |
 | **原生 120Hz 高刷与交互流畅度** | **PASS** | `Display Mode 0: 1904 x 3040 @ 120 FPS`，`LV_DEF_REFR_PERIOD = 8`，`twrp.perf.uclamp_min 768`；GitHub 修补页多仓切换 `87~106ms`（含 USB ADB 往返） |
 | **子页面左上角返回按钮 + 实时开关** | **PASS** | 全子页面默认显示圆形 `<` 返回键并实测点击顺滑返回首页；`设置 -> 通用设置 -> 子页面左上角显示返回按钮` 实测实时隐藏/恢复生效 |
-| **电池电量 & 双电芯 MM8013 熔断自检** | **PASS** | 状态栏开机即显示真实电量与充电状态；手动读取成功获取 SOH、循环次数、温度、电压电流与双电芯出厂日期，准确判定原厂熔断状态并内存缓存防二次解锁 |
+| **电池电量 & 双电芯 MM8013 熔断自检（双内核 `remoteproc0/1` 自适应）** | **PASS** | 按 `*adsp*` 名称自适应拉起 6.6 `remoteproc0` 与 6.18 `remoteproc1`（6.18 实测 `0.73s` 就绪）；状态栏开机即显示真实电量与充电状态；手动读取成功获取健康度 SOH、循环次数、温度、电压电流与双电芯出厂日期差，准确判定「正常 · 未触发原厂熔断条件」并内存缓存防二次解锁 |
 | **Qualcomm Peach v2 Wi-Fi** | **PASS** | 修复 `/tmp` (`1777`) 与 `/tmp/recovery/sockets` (`1010:1010`) 属主权限、`dhcpcd.conf` 启用 `noarp` + `noipv4ll`、连接前清旧租约并运行 `dhcpcd -A -t 20 -4`（消除 5s ARP 探测 + 4.2s 旧租约 NAK 导致的超时无 IPv4/DNS 故障），且预置 `0666` `/tmp/recovery/dns.conf` 允许降权 `dhcpcd-run-hooks` 优先写入路由器 DNS；实机 `<0.5s` 获取 IPv4/网关，`gugu_patcher` 直连与 `ghfast` 秒拉 Release |
 | **GitHub 在线修补 + 一键 AVB 签名** | **PASS** | 实机 BoringSSL TLS 1.3 直连拉取 `tiann/KernelSU v3.3.2` / `SukiSU-Nova v3.0.0` / `BakaSU v1.0.0` / `APatch 11307`；自动识别 `android17-6.18` KMI 与 `ksud v3+` 参数变化，真机完成 `init_boot` 修补 + 非链式 AVB 签名 + `vbmeta` 同步，`gugu_avb verify-pair` 通过（`SAFE_GREEN`） |
 | **AVB 防爆红护盾 & ARB 检测** | **PASS** | `gugu_avb scan _a` 7/7 `SAFE_GREEN`，兼容旧版 ABL 识别与防回滚索引解析正常；链式与非链式重签均通过 `verify-pair` |
@@ -135,7 +135,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5775769
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 583f971e0eb74836271cf89b12b9350847d9d2e82f9104bc799d10877623b0e7）
+# 1. 核对校验值（应为 bca8b108c0c4252dbc1e1bef4a59729292bf5fb853debae4e75b48bf247b00bb）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）

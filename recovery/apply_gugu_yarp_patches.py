@@ -2574,7 +2574,7 @@ def patch_wifi_backend(rec_dir: Path) -> None:
         'void twrp_wifi_backend::run_scan() {\n'
         '  note("Scanning for networks...\\n");',
         'void twrp_wifi_backend::run_scan() {\n'
-        '  for (int wait_i = 0; wait_i < 25; ++wait_i) {\n'
+        '  for (int wait_i = 0; wait_i < 40; ++wait_i) {\n'
         '    if (access("/tmp/recovery/sockets/wlan0", F_OK) == 0) break;\n'
         '    usleep(100000);\n'
         '  }\n'
@@ -2625,7 +2625,7 @@ def patch_wifi_backend(rec_dir: Path) -> None:
         '    connected_ = ssid;\n'
         '  }\n'
         '  note("Connected\\n");',
-        "/tmp/recovery/dns.conf",
+        "if [ ! -s /tmp/recovery/dns.conf ]",
         "twrp_wifi_backend.cpp preserve router DNS from dhcpcd hook + fallback",
     )
     replace_once(
@@ -2917,7 +2917,7 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
         "      navigate_to(page_kind::GUGU_ABOUT, nullptr, page_transition::PUSH);\n"
         "    return;\n"
         "  }",
-        "navigation_action::ABOUT",
+        "*action == gui2_shell::navigation_action::ABOUT",
         "gui2.cpp bottom nav About click handler",
     )
     replace_once(
@@ -4267,7 +4267,7 @@ def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None
         '            android::base::GetProperty("twrp.decrypt.reason",\n'
         '                "无法解密 metadata 加密：请确认锁屏凭据与 SPU/persist 状态，详见 /tmp/fox_spu.log；跨 A16/A17 版本切换后可尝试格式化 Data"));\n'
         '        LOGINFO("Unable to decrypt metadata encryption\\n");\n        return;',
-        "twrp.decrypt.reason",
+        "无法解密 metadata 加密",
         "PATCH 5a: partitionmanager.cpp Chinese metadata decrypt error on screen",
     )
     replace_once(
