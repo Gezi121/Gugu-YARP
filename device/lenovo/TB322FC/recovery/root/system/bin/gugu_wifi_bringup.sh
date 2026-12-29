@@ -52,22 +52,36 @@ fi
 
 log "Starting TB322FC Peach v2 Wi-Fi bring-up..."
 
-# Ensure vendor_dlkm & system_dlkm are mounted read-only so we can insmod matching kernel modules
-mount_dlkm() {
+# Temporarily mount system_dlkm & vendor_dlkm read-only on private /tmp mountpoints ONLY for
+# insmod, and ALWAYS unmount them on exit! Leaving /dev/block/mapper/*_dlkm mounted causes
+# TWRP FormatData() -> UnmapSuperDevices() to hit EBUSY ("Unable to unmap dynamic partitions")!
+TMP_SYS_DLKM="/tmp/gugu_wifi_sys_dlkm"
+TMP_VND_DLKM="/tmp/gugu_wifi_vnd_dlkm"
+cleanup_dlkm() {
+  for mp in "$TMP_VND_DLKM" "$TMP_SYS_DLKM"; do
+    if awk -v d="$mp" '$2 == d { found=1 } END { exit !found }' /proc/mounts 2>/dev/null; then
+      umount "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+    fi
+    rmdir "$mp" 2>/dev/null || true
+  done
+}
+trap cleanup_dlkm EXIT
+
+mount_dlkm_tmp() {
   local mp="$1"
   local part="$2"
+  mkdir -p "$mp" 2>/dev/null || true
   if [ ! -d "$mp/lib/modules" ]; then
-    mkdir -p "$mp"
     for dev in "/dev/block/mapper/${part}$(getprop ro.boot.slot_suffix)" "/dev/block/mapper/${part}"; do
       if [ -e "$dev" ]; then
-        mount -t ext4 -o ro "$dev" "$mp" 2>/dev/null || mount -t erofs -o ro "$dev" "$mp" 2>/dev/null && break
+        (mount -t erofs -o ro "$dev" "$mp" 2>/dev/null || mount -t ext4 -o ro "$dev" "$mp" 2>/dev/null) && break
       fi
     done
   fi
 }
 
-mount_dlkm /system_dlkm system_dlkm
-mount_dlkm /vendor_dlkm vendor_dlkm
+mount_dlkm_tmp "$TMP_SYS_DLKM" system_dlkm
+mount_dlkm_tmp "$TMP_VND_DLKM" vendor_dlkm
 
 # Ensure WCNSS_qcom_cfg.ini is discoverable in writable /vendor/firmware search path
 # (Never attempt mkdir inside read-only /vendor/firmware_mnt -> /firmware!)
@@ -91,7 +105,7 @@ fi
 # Load dependency modules in exact TB322FC modules.dep order (including IPA deps for qca_cld3_peach_v2.ko!)
 load_mod() {
   local name="$1"
-  for dir in /system_dlkm/lib/modules /vendor_dlkm/lib/modules /vendor/lib/modules; do
+  for dir in "$TMP_SYS_DLKM/lib/modules" "$TMP_VND_DLKM/lib/modules" /system_dlkm/lib/modules /vendor_dlkm/lib/modules /vendor/lib/modules; do
     if [ -f "$dir/$name" ]; then
       insmod "$dir/$name" 2>>"$LOG" || true
       return 0
@@ -108,6 +122,9 @@ for m in \
   wlan_firmware_service.ko cnss2.ko qca_cld3_peach_v2.ko; do
   load_mod "$m"
 done
+
+# Immediately unmount temp dlkm mountpoints right after insmod (modules live in kernel RAM!)
+cleanup_dlkm
 
 # Trigger CNSS Peach v2 calibration/BDF load (required in Recovery where vendor init doesn't write fs_ready)
 for fsr in /sys/devices/platform/soc/b0000000.qcom,cnss-peach/fs_ready /sys/devices/platform/soc/*.qcom,cnss*/fs_ready; do

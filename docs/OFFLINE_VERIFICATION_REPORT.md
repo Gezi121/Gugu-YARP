@@ -13,8 +13,8 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `5d301123e48df20bf87075da59852a62f97e788cb80a4aab5671af54247882f3` |
-| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `original_image_size = 57,753,600 B / 55.08 MiB`) |
+| **SHA-256** | `583f971e0eb74836271cf89b12b9350847d9d2e82f9104bc799d10877623b0e7` |
+| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `original_image_size = 57,757,696 B / 55.08 MiB`) |
 | **Ramdisk 压缩** | LZ4（共计 `968` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
 | **通用 SPL 覆盖** | `os_version = 99.87.36` · `security_patch = 2099-12-31`（跨 A16 / A17 免 KeyMint 降级报错） |
@@ -40,7 +40,7 @@
 ```text
 Footer version:           1.0
 Image size:               104857600 bytes
-Original image size:      57753600 bytes
+Original image size:      57757696 bytes
 Public key (sha1):        2597c218aae470a130f61162feaae70afd97f011
 Algorithm:                SHA256_RSA4096
 Rollback Index:           1
@@ -50,7 +50,7 @@ Prop: com.android.build.boot.os_version -> '99.87.36'
 Prop: com.android.build.boot.security_patch -> '2099-12-31'
 
 vbmeta: Successfully verified footer and SHA256_RSA4096 vbmeta struct in recovery.img
-recovery: Successfully verified sha256 hash of recovery.img for image of 57753600 bytes
+recovery: Successfully verified sha256 hash of recovery.img for image of 57757696 bytes
 ```
 
 ### 审计 2 & 3：LZ4 Ramdisk 解包与关键文件/特征码核查
@@ -117,6 +117,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5775360
 | **Qualcomm Peach v2 Wi-Fi（含系统已保存热点只读免密同步）** | **PASS** | 新增纯只读 `gugu_wifi_store.h`：`/data` 解密后自动解析 `WifiConfigStore.xml`（兼容中文 UTF-8 十六进制 SSID、XML 转义、WPA2/WPA3/Open，跳过企业 EAP、识别 `<EncryptedData>` 加密项且绝不向磁盘写入密码），扫描时置顶已保存热点并支持一键/自动免密直连 |
 | **GitHub 在线修补 + 一键 AVB 签名（6 步端到端校验闭环）** | **PASS** | 全面加固 6 步闭环：① `magiskboot` 实拆解压 `boot` 检测真实系统 KMI（根治 6.18 压缩内核误读 Recovery `/proc/version` 导致拉错 6.6 `.ko` 无 Root 问题）并校验源镜像文件头；② 校验下载字节数与 ELF/ZIP 魔数、修复 CN 镜像重定向与快速切源，并核验 `.ko` `vermagic` 与实测 KMI 一致；③ 修补后强制验证 SHA-256 变更并用 `magiskboot` + 纯 C++ CPIO 解析深检 `ramdisk.cpio`（`init` + `kernelsu.ko`/`init.real`）及 APatch `KP11` / AK3 内核，彻底杜绝空修补；④ UI 与后端双层按目标分区自动锁定安全 AVB 模式（`boot`→链式、`init_boot`→非链）并灰显禁用不兼容项，且强制通过父子交叉验签 + 主 `vbmeta` 拓扑终检；⑤ 刷盘采用逐字节 SHA-256 回读核验（异常自动从备份回滚）；⑥ 刷后直读实盘 UFS 复核 `SAFE_GREEN`（离线 5 组单元测试 + `avbtool.py` 全通） |
 | **V4.1 解密偶发竞态深度加固** | **PASS** | 对齐 V4.1 全部 11 项加密二进制/manifest 逐字节一致，并根治 4 处偶发竞态：① 移除 `init.recovery.qcom.rc` `twrp.modules.loaded` 阶段并发拉起 `gugu_wifi_bringup`（消除 22 个 WLAN/IPA/CNSS2 模块与 `fs_ready=1` 抢占 `ueventd`/GLINK/SPU）；② `fox_spu_bringup.sh` 收到 `macchiato -11` 后留出 4 秒平稳窗口等待其余 SP App 收尾；③ `fox_spu_check --hals` 先等 6 大硬件 HAL 发布完毕再启动 `keystore2`，并执行 0.5 秒间隔双次稳定性复核；④ `partitionmanager.cpp` 重试增加 50ms 防属性合并 + `ctl.start` 兜底，且 `fox_spu_bringup.sh` 补齐 `/tmp/fox-dlkm` 临时只读加载兜底 |
+| **未解密状态格式化 Data 根治（`E:Unable to unmap dynamic partitions.`）** | **PASS** | 修复 `gugu_wifi_bringup.sh` 挂载 `system_dlkm / vendor_dlkm` 后未卸载导致 `UnmapSuperDevices()` 解除映射触发 `EBUSY` 的根因：① 改用私有 `/tmp/gugu_wifi_{sys,vnd}_dlkm` + `trap cleanup_dlkm EXIT` 驱动加载后即刻卸载；② `partitionmanager.cpp` `UnmapSuperDevices()` 删除 dm 前反向扫描 `/proc/mounts` 清理全部残留动态分区挂载并 5 次重试；③ `CheckPendingMerges()` 当 `UpdateState::None`（无待合并 Virtual A/B OTA）时绝不阻断格式化 Data |
 | **纯净无配置首启（中文 + 北京时间）** | **PASS** | 删除 `.twrp_settings` 零配置首启直接呈现 100% 简体中文界面与 24 小时制北京时间（`TAIST-8` UTC+8，`tw_military_time=true`） |
 | **原生 120Hz 高刷与交互流畅度** | **PASS** | `Display Mode 0: 1904 x 3040 @ 120 FPS`，`LV_DEF_REFR_PERIOD = 8`，`twrp.perf.uclamp_min 768`；GitHub 修补页多仓切换 `87~106ms`（含 USB ADB 往返） |
 | **子页面左上角返回按钮 + 实时开关** | **PASS** | 全子页面默认显示圆形 `<` 返回键并实测点击顺滑返回首页；`设置 -> 通用设置 -> 子页面左上角显示返回按钮` 实测实时隐藏/恢复生效 |
@@ -134,7 +135,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5775360
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 5d301123e48df20bf87075da59852a62f97e788cb80a4aab5671af54247882f3）
+# 1. 核对校验值（应为 583f971e0eb74836271cf89b12b9350847d9d2e82f9104bc799d10877623b0e7）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）

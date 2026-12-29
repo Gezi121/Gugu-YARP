@@ -4280,6 +4280,91 @@ def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None
         "metadata 已解密但挂载 /data 失败",
         "PATCH 5b: partitionmanager.cpp Chinese mount error on screen",
     )
+    replace_once(
+        pm,
+        "  // Remove the remaining top-level devices before their backing devices.\n"
+        "  for (const auto layer : layers) {\n"
+        "    for (const auto& partition_name : partition_names) {\n"
+        "      const auto name = partition_name + layer;\n"
+        "      if (mapped.erase(name) == 0) continue;\n"
+        "      LOGINFO(\"Removing dynamic partition mapping: %s\\n\", name.c_str());\n"
+        "      if (!dm.DeleteDeviceIfExists(name)) return false;\n"
+        "    }\n"
+        "  }",
+        "  // Gugu-YARP: sweep /proc/mounts for any lingering mount backed by a super dynamic dm-*\n"
+        "  // device (e.g. /vendor_dlkm, /system_dlkm, or manual mounts not tracked in partitions_)\n"
+        "  // so dm.DeleteDeviceIfExists NEVER fails with EBUSY during Format Data!\n"
+        "  {\n"
+        "    std::set<std::string> super_dm_real;\n"
+        "    char rbuf[PATH_MAX];\n"
+        "    for (const auto layer : layers) {\n"
+        "      for (const auto& partition_name : partition_names) {\n"
+        "        const std::string mpath = \"/dev/block/mapper/\" + partition_name + layer;\n"
+        "        if (realpath(mpath.c_str(), rbuf) != nullptr) super_dm_real.insert(rbuf);\n"
+        "      }\n"
+        "    }\n"
+        "    if (!super_dm_real.empty()) {\n"
+        "      std::vector<std::pair<std::string, std::string>> stray;\n"
+        "      std::ifstream mf(\"/proc/mounts\");\n"
+        "      std::string dev, mp, fstype;\n"
+        "      while (mf >> dev >> mp >> fstype) {\n"
+        "        std::string rest;\n"
+        "        std::getline(mf, rest);\n"
+        "        if (mp == \"/\" || mp == \"/data\" || mp == \"/metadata\" || mp == \"/firmware\" ||\n"
+        "            mp == \"/persist\" || mp == \"/mnt/vendor/persist\" || mp == \"/mnt/vendor/spunvm\")\n"
+        "          continue;\n"
+        "        if (dev.starts_with(\"/dev/block/\") && realpath(dev.c_str(), rbuf) != nullptr &&\n"
+        "            super_dm_real.contains(rbuf)) {\n"
+        "          stray.emplace_back(mp, dev);\n"
+        "        }\n"
+        "      }\n"
+        "      for (auto it = stray.rbegin(); it != stray.rend(); ++it) {\n"
+        "        LOGINFO(\"Unmounted stray dynamic mount %s (%s)\\n\", it->first.c_str(),\n"
+        "                it->second.c_str());\n"
+        "        if (umount2(it->first.c_str(), 0) != 0) umount2(it->first.c_str(), MNT_DETACH);\n"
+        "      }\n"
+        "    }\n"
+        "  }\n\n"
+        "  // Remove the remaining top-level devices before their backing devices.\n"
+        "  for (const auto layer : layers) {\n"
+        "    for (const auto& partition_name : partition_names) {\n"
+        "      const auto name = partition_name + layer;\n"
+        "      if (mapped.erase(name) == 0) continue;\n"
+        "      LOGINFO(\"Removing dynamic partition mapping: %s\\n\", name.c_str());\n"
+        "      bool removed = false;\n"
+        "      for (int attempt = 0; attempt < 5; ++attempt) {\n"
+        "        if (dm.DeleteDeviceIfExists(name)) {\n"
+        "          removed = true;\n"
+        "          break;\n"
+        "        }\n"
+        "        usleep(100000);\n"
+        "      }\n"
+        "      if (!removed) {\n"
+        "        LOGERR(\"Unable to delete dynamic partition mapping: %s\\n\", name.c_str());\n"
+        "        return false;\n"
+        "      }\n"
+        "    }\n"
+        "  }",
+        "Unmounted stray dynamic mount",
+        "PATCH 5c: partitionmanager.cpp UnmapSuperDevices sweep stray /proc/mounts + retry",
+    )
+    replace_once(
+        pm,
+        "  if (!UnmapSuperDevices()) {\n"
+        "    LOGERR(\"Unable to unmap dynamic partitions.\\n\");\n"
+        "    return false;\n"
+        "  }",
+        "  if (!UnmapSuperDevices()) {\n"
+        "    if (sm->GetUpdateState() == android::snapshot::UpdateState::None) {\n"
+        "      LOGINFO(\"No Virtual A/B snapshot merge pending; continuing Format Data despite lingering super map\\n\");\n"
+        "    } else {\n"
+        "      LOGERR(\"Unable to unmap dynamic partitions.\\n\");\n"
+        "      return false;\n"
+        "    }\n"
+        "  }",
+        "No Virtual A/B snapshot merge pending",
+        "PATCH 5d: partitionmanager.cpp CheckPendingMerges allow Format Data when UpdateState::None",
+    )
 
     if aosp_root is None:
         print("  [info] recovery-only mode: skipped base_vendor.mk & system/vold/Weaver1.cpp")
