@@ -53,7 +53,7 @@ jobs:
       - name: Sync pinned YARP sources & install TB322FC device tree
         run: bash scripts/build-gugu-yarp.sh sync 2>&1 | tee logs/sync.log
 
-      - name: Apply Gugu-YARP v2.0.0 patches & validate 4-language i18n
+      - name: Apply Gugu-YARP v2.0.2 patches & validate 4-language i18n
         run: bash scripts/build-gugu-yarp.sh patch 2>&1 | tee logs/patch.log
 
       - name: Prepare ccache

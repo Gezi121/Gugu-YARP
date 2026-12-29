@@ -151,18 +151,15 @@ void build_gugu_about_page(const gugu_about_page_options& options) {
 
   add_profile_row(
       hero, metrics, inner_w, &kGuguAvatarAuthor, "作者：Ge_zi",
-      "Gugu-YARP 2.0.0 · 联想拯救者 Y700 四代 (TB322FC) 开源定制 Recovery",
+      "Gugu-YARP 2.0.2 · 联想拯救者 Y700 四代 (TB322FC) 开源定制 Recovery",
       "开源仓库：github.com/Gezi121/Gugu-YARP", metrics.accent_surface, metrics.accent_soft);
 
   add_divider(hero, metrics, inner_w);
 
-  const lv_color_t em_tint = lv_color_hex(0x10B981);
   add_profile_row(
       hero, metrics, inner_w, &kGuguAvatarGroup, "咕咕交流群：811503622",
       "QQ 群交流反馈 · Y700 四代底包 / Recovery / 内核 / 救砖互助",
-      "挡道，纯哈气 · 欢迎机友进群交流",
-      lv_color_mix(em_tint, metrics.card_color, metrics.dark ? 38 : 22),
-      metrics.dark ? lv_color_hex(0x6EE7B7) : lv_color_hex(0x059669));
+      nullptr, metrics.card_color, metrics.primary_text);
 
   // Free open-source anti-resale declaration banner (with RED highlighted "申诉退款差评")
   lv_obj_t* decl = lv_obj_create(hero);

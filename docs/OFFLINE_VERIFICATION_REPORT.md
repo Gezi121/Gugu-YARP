@@ -1,4 +1,4 @@
-# Gugu-YARP 2.0.0 — 离线编译与实机全量验证报告
+# Gugu-YARP 2.0.2 — 离线编译与实机全量验证报告
 
 > **目标设备**：联想拯救者 Y700 四代（`TB322FC` / `elden` / SM8750P，8.8" `1904×3040` @ `120 FPS`）  
 > **构建日期**：2026-12-29  
@@ -13,8 +13,8 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `7624f152edd567a0d494c6379bb205a598e49333dc20aace5f197e5cb0115b4d` |
-| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 57,605,722 B / 54.94 MiB`) |
+| **SHA-256** | `b372850d0d789fa2ddc8ed4534c9cb903dbfefe61141020f1a34c605e96484b3` |
+| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 57,605,630 B / 54.94 MiB`) |
 | **Ramdisk 压缩** | LZ4（共计 `968` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
 | **通用 SPL 覆盖** | `os_version = 99.87.36` · `security_patch = 2099-12-31`（跨 A16 / A17 免 KeyMint 降级报错） |
@@ -46,7 +46,7 @@ Algorithm:                SHA256_RSA4096
 Rollback Index:           1
 Partition Name:           recovery
 Hash Algorithm:           sha256
-Digest:                   aa87bfccce90603a17d6f989bb555e9ccf5f5cf303f0e73806db676ab011eb33
+Digest:                   0df45b320e0f63c5bd69be90d2333fd4ca8e2ceb9aeb83691a97fb7810469f6e
 Prop: com.android.build.boot.os_version -> '99.87.36'
 Prop: com.android.build.boot.security_patch -> '2099-12-31'
 
@@ -130,7 +130,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5761024
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 7624f152edd567a0d494c6379bb205a598e49333dc20aace5f197e5cb0115b4d）
+# 1. 核对校验值（应为 b372850d0d789fa2ddc8ed4534c9cb903dbfefe61141020f1a34c605e96484b3）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）

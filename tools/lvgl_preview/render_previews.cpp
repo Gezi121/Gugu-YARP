@@ -229,7 +229,7 @@ int main(int argc, char** argv) {
         {"init_boot_a", "内联哈希与 vbmeta_a 匹配 (os=17)", "安全", true, false},
         {"vendor_boot_a", "内联哈希与 vbmeta_a 匹配 (96 MiB)", "安全", true, false},
         {"dtbo_a", "内联哈希与 vbmeta_a 匹配 (32 MiB)", "安全", true, false},
-        {"recovery_a", "链式签名 (loc 1 · Gugu-YARP 2.0)", "安全", true, false},
+        {"recovery_a", "链式签名 (loc 1 · Gugu-YARP 2.0.2)", "安全", true, false},
     };
     gui2_pages::build_gugu_avb_page(opt);
     render_and_dump(out_dir, "03_avb_guard_dark");

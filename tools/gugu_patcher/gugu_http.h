@@ -21,7 +21,7 @@ struct HttpOptions {
   std::string proxy_url;      // optional http://host:port
   std::string ca_file;        // optional custom CA bundle path
   std::string ca_dir;         // optional CA dir (default /system/etc/security/cacerts)
-  std::string user_agent = "Gugu-YARP/2.0 (TB322FC; Linux aarch64)";
+  std::string user_agent = "Gugu-YARP/2.0.2 (TB322FC; Linux aarch64)";
   std::function<void(uint64_t downloaded, uint64_t total)> progress_cb;
 };
 

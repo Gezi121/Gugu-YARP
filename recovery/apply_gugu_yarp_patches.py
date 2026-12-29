@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Apply all Gugu-YARP v2.0.0 ("Aurora Bento Glass" Flagship UI + A16/17 Decrypt + Locked-BL AVB +
+Apply all Gugu-YARP v2.0.2 ("Aurora Bento Glass" Flagship UI + A16/17 Decrypt + Locked-BL AVB +
 Wi-Fi Peach v2 + GitHub Patcher + Y700 SN Rescue + 9008->Recovery Converter) patches onto
 TWRP-Test/YARP (twrp-16.0).
 
@@ -534,7 +534,7 @@ constexpr const char* kTerminalFontPath = "/res/fonts/DroidSansMono.ttf";
         "icon_card.cpp restrained tinted squircle badge",
     )
 
-    # 3d. page_scaffold.{h,cpp} & page_host.{h,cpp} — Gugu-YARP 2.0.0 + top-left subpage Back button!
+    # 3d. page_scaffold.{h,cpp} & page_host.{h,cpp} — Gugu-YARP 2.0.2 + top-left subpage Back button!
     replace_once(
         gui2 / "shell" / "page_scaffold.h",
         "page_scaffold_result build_page_scaffold(lv_obj_t* page_layer, const gui2_core::ui_metrics& metrics,\n"
@@ -558,8 +558,8 @@ constexpr const char* kTerminalFontPath = "/res/fonts/DroidSansMono.ttf";
     replace_once(
         gui2 / "shell" / "page_scaffold.cpp",
         'constexpr const char* kVersionText = "4.0.0";',
-        'constexpr const char* kVersionText = "Gugu-YARP 2.0.0";',
-        "Gugu-YARP 2.0.0",
+        'constexpr const char* kVersionText = "Gugu-YARP 2.0.2";',
+        "Gugu-YARP 2.0.2",
         "page_scaffold.cpp version branding",
     )
     replace_once(
@@ -3756,7 +3756,7 @@ def main() -> int:
     patch_gui2_cpp(rec_dir)
     patch_a16_a17_decryption_core(args.aosp_root, rec_dir)
 
-    print("==> ALL Gugu-YARP v2.0.0 Aurora Bento Glass patches applied cleanly!")
+    print("==> ALL Gugu-YARP v2.0.2 Aurora Bento Glass patches applied cleanly!")
     return 0
 
 
