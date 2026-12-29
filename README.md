@@ -25,7 +25,7 @@
 - **AVB 签名中心 (`gugu_avb`)**：双文件夹架构（「分区签名」+「实时状态」），支持 8 大分区（`boot / init_boot / vendor_boot / dtbo / recovery / vbmeta / vbmeta_system / vbmeta_vendor`）**多选分区统一同步至 1 份 `vbmeta`**，选中分区后**自动切换对应签名方式并灰显禁用不支持项**（链式 / 非链 / AOSP 标准 / 自定义混合链式+非链），每行提供「本地文件框 + 选择 + 勾选默认本机镜像」三段式操作条；内置 **6 层免解 BL 防爆红与错选镜像防呆拦截**（魔数/内核头/内嵌分区名校验 + 拓扑死锁 + 批量交叉验签 + 5 秒倒计时确认 + 自动备份回读）。
 - **9008 线刷包转卡刷 & 直刷 (`gugu_edl`)**：支持已解压目录与未解压 `.zip / .7z / .tar.gz` 压缩包，硬跳过 `GPT / devinfo / persist / userdata`，直刷默认防覆盖 Rec 并刷后校验卡槽。
 - **独立制作分区卡刷包**：一键制作 `boot`、`init_boot + vbmeta`、完整引导、独立 `recovery` 或自选分区卡刷包，打包前强制 AVB 体检并标红提醒异常。
-- **Peach v2 Wi-Fi + GitHub 一键修补 (`gugu_patcher`)**：内置 Recovery 无线网络，拉取 KernelSU / SukiSU-Nova / BakaSU / KernelSU-Next / AnyKernel3 / APatch，支持本机提取或自选本地 `.img` 修补并自动签名。
+- **Peach v2 Wi-Fi（系统免密同步）+ GitHub 一键修补 (`gugu_patcher`)**：内置 Recovery 无线网络，`/data` 解密后自动只读同步 Android 系统已保存的明文 Wi-Fi 实现免密直连（绝不写盘/不记录日志，系统加密项正常提示手输）；在线拉取 KernelSU / SukiSU-Nova / BakaSU / KernelSU-Next / AnyKernel3 / APatch，支持本机提取或自选本地 `.img` 修补并自动签名。
 - **序列号自救 & 电池熔断自检**：支持 `devinfo / persist` 序列号体检、SHA-256 备份与原地自救（写入前强制备份到下载目录 + 红感叹号 3 秒确认 + 双清提示）；支持手动按需读取电池健康度与原厂双电芯熔断状态。
 - **4 合 1 通用 USB ADB 投屏**：开机默认启用，开箱兼容 **紫罗兰工具箱 3.7 / LenovoPadTools / 官方 scrcpy / VNC / `screencap` / `input` / `wm`**，方便远程协助与大屏操控。
 

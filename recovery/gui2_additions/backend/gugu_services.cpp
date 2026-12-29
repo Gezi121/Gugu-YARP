@@ -559,13 +559,13 @@ bool gugu_services::check_active_slot_reboot_safe(std::string* out_warning) cons
   const std::string suf = active_slot_suffix();
   const std::string vbm = resolve_block("vbmeta", suf);
   if (vbm.empty()) return true;  // Host / non-AVB environment
-  for (const char* p : {"boot", "init_boot", "vendor_boot", "dtbo"}) {
+  for (const char* p : kAvbParts) {
     std::string blk = resolve_block(p, suf);
     if (blk.empty()) continue;
     auto pf = gugu_avb::preflight_check(blk, p, vbm, blk);
     if (pf.verdict != gugu_avb::PreflightVerdict::SAFE_GREEN) {
       if (out_warning) {
-        *out_warning = std::string("AVB RED-STATE RISK on ") + p + suf + ": " + pf.summary;
+        *out_warning = std::string("AVB 爆红风险 (") + p + suf + "): " + pf.summary;
       }
       return false;
     }
@@ -585,40 +585,48 @@ void gugu_services::refresh_avb_status() {
   std::vector<gui2_pages::gugu_avb_part_row> rows;
   bool reboot_safe = true;
   std::string reboot_warn;
+  auto arb = gugu_avb::inspect_arb(suf, kBlockDir);
+
   for (const char* p : kAvbParts) {
     gui2_pages::gugu_avb_part_row row;
     row.name = std::string(p) + suf;
     std::string blk = resolve_block(p, suf);
     if (blk.empty()) {
       row.badge = "N/A";
-      row.detail = "Partition not present";
+      row.detail = "未检测到该分区";
       row.warning = true;
-    } else if (std::string(p) == "vbmeta" || std::string(p) == "vbmeta_system") {
-      auto info = gugu_avb::inspect_image(blk);
-      row.safe = info.has_avb && info.is_aosp_testkey;
-      row.badge = row.safe ? "SIGNED" : (info.has_avb ? "CUSTOM" : "RAW");
-      const std::string pk = info.public_key_sha1.size() >= 12
-                                 ? info.public_key_sha1.substr(0, 12) + "..."
-                                 : info.public_key_sha1;
-      row.detail = "key=" + pk + " · flags=" + std::to_string(info.flags) +
-                   " · descriptors=" + std::to_string(info.descriptors.size());
     } else {
       auto pf = gugu_avb::preflight_check(blk, p, vbm, blk);
+      // Special check: if init_boot isn't in vbmeta because device is on unmodified A17/358
+      // vbmeta_system layout, verify init_boot against vbmeta_system so stock A17 shows accurate state!
+      if (std::string(p) == "init_boot" && pf.verdict != gugu_avb::PreflightVerdict::SAFE_GREEN &&
+          arb.a17_358_vbmeta_system_layout) {
+        const std::string vbs = resolve_block("vbmeta_system", suf);
+        std::string vdet;
+        if (!vbs.empty() && gugu_avb::verify_parent_child(vbs, blk, "init_boot", &vdet)) {
+          pf.verdict = gugu_avb::PreflightVerdict::SAFE_GREEN;
+          pf.summary = "A17/358 布局：匹配 vbmeta_system (" + vdet + ")";
+        }
+      }
       row.safe = (pf.verdict == gugu_avb::PreflightVerdict::SAFE_GREEN);
       row.warning = (pf.verdict == gugu_avb::PreflightVerdict::NEEDS_SIGN_CHAINED ||
                      pf.verdict == gugu_avb::PreflightVerdict::NEEDS_SIGN_NONCHAINED);
       row.badge = row.safe ? "SAFE" : (row.warning ? "SIGN" : "RISK");
       row.detail = pf.summary;
-      if (!row.safe && reboot_safe &&
-          (std::string(p) == "boot" || std::string(p) == "init_boot" ||
-           std::string(p) == "vendor_boot" || std::string(p) == "dtbo")) {
+      if (!row.safe && reboot_safe) {
         reboot_safe = false;
-        reboot_warn = std::string("AVB RED-STATE RISK on ") + p + suf + ": " + pf.summary;
+        reboot_warn = std::string("AVB 爆红风险 (") + p + suf + "): " + pf.summary;
       }
     }
     rows.push_back(std::move(row));
   }
-  auto arb = gugu_avb::inspect_arb(suf, kBlockDir);
+  if (!arb.abl.is_legacy_aosp_compatible && arb.abl.present && reboot_safe) {
+    // Warn if newer A17/358 ABL is paired with AOSP testkey vbmeta
+    auto vinfo = gugu_avb::inspect_image(vbm);
+    if (vinfo.has_avb && vinfo.is_aosp_testkey) {
+      reboot_warn = "警告：检测到新版 A17/358 ABL 与 AOSP testkey 共存，请确认 ABL 兼容性！";
+    }
+  }
   std::lock_guard<std::mutex> lk(mu_);
   avb_rows_ = std::move(rows);
   avb_abl_compatible_ = arb.abl.is_legacy_aosp_compatible;
@@ -627,6 +635,13 @@ void gugu_services::refresh_avb_status() {
   avb_a17_layout_ = arb.a17_358_vbmeta_system_layout;
   home_avb_safe_ = reboot_safe;
   home_avb_warning_ = std::move(reboot_warn);
+  if (!reboot_safe && !home_avb_warning_.empty()) {
+    avb_banner_err_ = true;
+    avb_banner_ = home_avb_warning_;
+  } else if (avb_banner_err_ && avb_banner_.rfind("AVB 爆红风险", 0) == 0) {
+    avb_banner_err_ = false;
+    avb_banner_.clear();
+  }
   avb_loaded_ = true;
 }
 
@@ -1285,46 +1300,167 @@ void gugu_services::start_flash_last_signed() {
   });
 }
 
-void gugu_services::start_resign_all_risky(bool chained_mode) {
+void gugu_services::start_resign_all_risky(bool /*chained_mode*/) {
   if (busy_.exchange(true)) return;
   join_worker();
-  worker_ = std::thread([this, chained_mode]() {
+  worker_ = std::thread([this]() {
     const std::string suf = active_slot_suffix();
     const std::string vbm = resolve_block("vbmeta", suf);
-    int fixed = 0;
-    std::string last_err;
+    if (vbm.empty()) {
+      std::lock_guard<std::mutex> lk(mu_);
+      avb_banner_err_ = true;
+      avb_banner_ = "未找到当前槽位 vbmeta 分区";
+      busy_.store(false);
+      dirty_.store(true);
+      return;
+    }
+
     mkdir("/tmp/gugu_avb_work", 0755);
-    for (const char* p : {"boot", "init_boot", "vendor_boot", "dtbo", "recovery"}) {
-      std::string blk = resolve_block(p, suf);
+    std::string cur_vbm = "/tmp/gugu_avb_work/vbmeta_repair_0.img";
+    if (!copy_raw_file(vbm, cur_vbm)) {
+      std::lock_guard<std::mutex> lk(mu_);
+      avb_banner_err_ = true;
+      avb_banner_ = "读取本机 vbmeta 失败";
+      busy_.store(false);
+      dirty_.store(true);
+      return;
+    }
+
+    // Check whether vbmeta itself has a broken topology (e.g. boot downgraded to hash,
+    // init_boot promoted to loc>3, or flags!=0). If so, restore canonical TB322FC topology!
+    auto vbm_pf = gugu_avb::preflight_check(vbm, "vbmeta", vbm, vbm);
+    const bool need_topology_repair = (vbm_pf.verdict != gugu_avb::PreflightVerdict::SAFE_GREEN);
+
+    struct FixTarget {
+      const char* name;
+      bool canonical_chained;
+    };
+    static constexpr FixTarget kTargets[5] = {
+        {"boot", true},
+        {"recovery", true},
+        {"init_boot", false},
+        {"vendor_boot", false},
+        {"dtbo", false},
+    };
+
+    std::vector<std::pair<std::string, std::string>> to_flash;  // (part, signed_img)
+    std::string last_err;
+    int vbm_step = 0;
+    bool vbm_changed = false;
+
+    for (const auto& t : kTargets) {
+      std::string blk = resolve_block(t.name, suf);
       if (blk.empty()) continue;
-      auto pf = gugu_avb::preflight_check(blk, p, vbm, blk);
-      if (pf.verdict == gugu_avb::PreflightVerdict::SAFE_GREEN) continue;
-      std::string tmp_in = std::string("/tmp/gugu_avb_work/") + p + "_in.img";
-      std::string signed_img, signed_vbm, err;
-      // Strictly follow live vbmeta topology (boot/recovery = Chained, init_boot/vendor_boot/dtbo = Non-chained)
-      const bool use_chain = resolve_safe_chained_for_vbmeta(vbm, p, chained_mode);
-      if (copy_raw_file(blk, tmp_in) &&
-          sign_image_for_flash(tmp_in, std::string("/") + p, use_chain, &signed_img, &signed_vbm,
-                               &err)) {
-        std::string terr;
-        if (!signed_vbm.empty() && !vbmeta_preserves_tb322fc_chains(vbm, signed_vbm, &terr)) {
-          last_err = "拓扑拦截防爆红：" + terr;
-        } else if (flash_file_verified(signed_img, blk) &&
-                   (signed_vbm.empty() || flash_file_verified(signed_vbm, vbm))) {
-          ++fixed;
-        } else {
-          last_err = std::string("写入或回读校验失败：") + p + suf;
-        }
+      auto pf = gugu_avb::preflight_check(blk, t.name, cur_vbm, blk);
+      if (pf.verdict == gugu_avb::PreflightVerdict::SAFE_GREEN && !need_topology_repair) continue;
+
+      std::string tmp_in = std::string("/tmp/gugu_avb_work/") + t.name + "_in.img";
+      std::string tmp_out = std::string("/tmp/gugu_avb_work/") + t.name + "_signed.img";
+      if (!copy_raw_file(blk, tmp_in)) {
+        last_err = std::string("读取本机分区失败：") + t.name + suf;
+        break;
+      }
+      if (!validate_source_image_for_partition(tmp_in, t.name, &last_err)) {
+        break;
+      }
+      std::string next_vbm =
+          "/tmp/gugu_avb_work/vbmeta_repair_" + std::to_string(++vbm_step) + ".img";
+      gugu_avb::SignOptions sopts;
+      sopts.mode = t.canonical_chained ? gugu_avb::SignMode::CHAINED
+                                       : gugu_avb::SignMode::NON_CHAINED;
+      sopts.partition_name = t.name;
+      sopts.ref_image_path = blk;
+      sopts.flags_override = 0;
+      sopts.vbmeta_in_path = cur_vbm;
+      sopts.vbmeta_out_path = next_vbm;
+      // Allow restoring a previously corrupted vbmeta back TO canonical TB322FC topology only!
+      sopts.allow_unsafe_topology_change = need_topology_repair;
+
+      auto res = gugu_avb::sign_image(tmp_in, tmp_out, sopts);
+      if (!res.ok) {
+        last_err = std::string("修复 ") + t.name + " 失败：" + res.message;
+        break;
+      }
+      if (res.vbmeta_updated) {
+        cur_vbm = next_vbm;
+        vbm_changed = true;
+      }
+      to_flash.emplace_back(t.name, tmp_out);
+    }
+
+    // If vbmeta was broken (e.g. flags=2) and none of the 5 children triggered a rewrite, resign it.
+    if (last_err.empty() && need_topology_repair && !vbm_changed) {
+      std::string next_vbm =
+          "/tmp/gugu_avb_work/vbmeta_repair_" + std::to_string(++vbm_step) + ".img";
+      auto res = gugu_avb::resign_vbmeta(cur_vbm, next_vbm, "", 0, -1);
+      if (!res.ok) {
+        last_err = "重签主 vbmeta 失败：" + res.message;
       } else {
-        last_err = err;
+        cur_vbm = next_vbm;
+        vbm_changed = true;
       }
     }
+
+    // Final hard safety gate BEFORE touching any block device: repaired vbmeta MUST pass full
+    // TB322FC topology audit AND every staged child must verify against it!
+    if (last_err.empty() && (!to_flash.empty() || vbm_changed)) {
+      auto final_vpf = gugu_avb::preflight_check(cur_vbm, "vbmeta", cur_vbm, vbm);
+      if (final_vpf.verdict != gugu_avb::PreflightVerdict::SAFE_GREEN) {
+        last_err = "修复后 vbmeta 未通过 TB322FC 拓扑校验（已拦截不刷盘）：" + final_vpf.summary;
+      } else {
+        for (const auto& kv : to_flash) {
+          std::string det;
+          if (!gugu_avb::verify_parent_child(cur_vbm, kv.second, kv.first, &det)) {
+            last_err = "修复后交叉验签失败 (" + kv.first + ")：" + det;
+            break;
+          }
+        }
+      }
+    }
+
+    int fixed = 0;
+    if (last_err.empty() && (!to_flash.empty() || vbm_changed)) {
+      // Auto-backup all originals to /sdcard/Download/gugu/AutoBackup_... before writing!
+      if (access("/sdcard", W_OK) == 0) {
+        char ts[32] = {};
+        time_t now = time(nullptr);
+        struct tm tmv {};
+        localtime_r(&now, &tmv);
+        strftime(ts, sizeof(ts), "%Y%m%d_%H%M%S", &tmv);
+        mkdir("/sdcard/Download", 0775);
+        mkdir("/sdcard/Download/gugu", 0775);
+        std::string bdir = std::string("/sdcard/Download/gugu/AutoBackup_") + ts;
+        mkdir(bdir.c_str(), 0775);
+        copy_raw_file(vbm, bdir + "/vbmeta" + suf + "_orig.img");
+        for (const auto& kv : to_flash) {
+          std::string blk = resolve_block(kv.first, suf);
+          if (!blk.empty()) copy_raw_file(blk, bdir + "/" + kv.first + suf + "_orig.img");
+        }
+      }
+
+      for (const auto& kv : to_flash) {
+        std::string blk = resolve_block(kv.first, suf);
+        if (!flash_file_verified(kv.second, blk)) {
+          last_err = "写入或回读校验失败：" + kv.first + suf;
+          break;
+        }
+        ++fixed;
+      }
+      if (last_err.empty() && vbm_changed) {
+        if (!flash_file_verified(cur_vbm, vbm)) {
+          last_err = "写入修复后的 vbmeta" + suf + " 或回读校验失败";
+        } else if (fixed == 0) {
+          fixed = 1;
+        }
+      }
+    }
+
     {
       std::lock_guard<std::mutex> lk(mu_);
       avb_banner_err_ = !last_err.empty();
       avb_banner_ = last_err.empty()
-                        ? (fixed > 0 ? ("Fixed & signed " + std::to_string(fixed) + " partition(s)")
-                                     : "All protected partitions are already SAFE_GREEN")
+                        ? (fixed > 0 ? ("已安全修复并回读校验通过 " + std::to_string(fixed) + " 个分区")
+                                     : "当前槽位全部 7 个受保护分区拓扑与签名均为安全绿标 (SAFE)")
                         : last_err;
     }
     refresh_avb_status();

@@ -837,28 +837,190 @@ PreflightReport preflight_check(const std::string& image_path,
     return rep;
   }
 
-  // Standalone vbmeta check.
+  // Standalone vbmeta / vbmeta_system / vbmeta_vendor strict TB322FC topology & signature audit!
   if (rep.target_partition == "vbmeta" || rep.target_partition == "vbmeta_system" ||
       rep.target_partition == "vbmeta_vendor") {
     if (!rep.image_info.has_avb || rep.image_info.is_footer) {
       rep.verdict = PreflightVerdict::DANGER_RED;
-      rep.summary = "Not a valid standalone AVB0 vbmeta image";
-      rep.recommendation = "Do not flash invalid vbmeta on locked BL.";
+      rep.summary = "无效独立 AVB0 校验表（头部损坏）-> 必爆红！";
+      rep.recommendation = "严禁刷入损坏的 vbmeta，请先用原厂或已验签 vbmeta 恢复。";
       return rep;
     }
     if (!rep.image_info.is_signed || !rep.image_info.sig_verified ||
         !rep.image_info.is_aosp_testkey) {
       rep.verdict = PreflightVerdict::NEEDS_SIGN_CHAINED;
-      rep.summary = "vbmeta key/signature mismatch (key=" +
-                    rep.image_info.public_key_sha1.substr(0, 12) + ")";
-      rep.recommendation = "Re-sign vbmeta with Y700 AOSP testkey_rsa4096 before flashing.";
+      rep.summary = "公钥或签名异常 (key=" +
+                    rep.image_info.public_key_sha1.substr(0, 8) + ") -> 爆红风险！";
+      rep.recommendation = "使用 Y700 免解 BL 内置 AOSP testkey_rsa4096 重签。";
       return rep;
     }
+    if (rep.image_info.flags != 0) {
+      rep.verdict = PreflightVerdict::DANGER_RED;
+      rep.summary = "爆红高危：" + rep.target_partition + " flags=" +
+                    std::to_string(rep.image_info.flags) + " 非 0（免解 BL 严禁关闭校验）！";
+      rep.recommendation = "重签并将 flags 恢复为 0（Enforcing）。";
+      return rep;
+    }
+    if (rep.target_partition == "vbmeta") {
+      // Audit TB322FC SM8750P ABL hard topology constraints:
+      // 1) NO chain descriptor may exceed rollback_index_location 3 (ABL slots 0..3 only!)
+      // 2) boot (loc=3), recovery (loc=1), vbmeta_system (loc=2) MUST remain Chained (NOT inline Hash!)
+      // 3) NO duplicate partition descriptors or duplicate rollback slots!
+      std::set<uint32_t> seen_locs;
+      std::set<std::string> seen_parts;
+      bool has_boot_chain = false;
+      bool has_rec_chain = false;
+      bool has_vbs_chain = false;
+      for (const auto& d : rep.image_info.descriptors) {
+        if (d.tag != 2 && d.tag != 4) continue;
+        if (!seen_parts.insert(d.partition_name).second) {
+          rep.verdict = PreflightVerdict::DANGER_RED;
+          rep.summary = "拓扑爆红高危：vbmeta 含重复分区描述符 (" + d.partition_name + ")！";
+          rep.recommendation = "请执行「一键修复异常分区」重建干净的 TB322FC vbmeta 拓扑。";
+          return rep;
+        }
+        if (d.tag == 4) {
+          if (d.rollback_index_location == 0 || d.rollback_index_location > 3) {
+            rep.verdict = PreflightVerdict::DANGER_RED;
+            rep.summary = "拓扑爆红高危：非法链式槽位 " + d.partition_name +
+                          " (loc=" + std::to_string(d.rollback_index_location) +
+                          " 超出 ABL 0~3 上限)！";
+            rep.recommendation = "免解 BL 必爆红！必须移除超限链式槽位并改回内联哈希。";
+            return rep;
+          }
+          if (!seen_locs.insert(d.rollback_index_location).second) {
+            rep.verdict = PreflightVerdict::DANGER_RED;
+            rep.summary = "拓扑爆红高危：链式槽位冲突 (loc=" +
+                          std::to_string(d.rollback_index_location) + " 重复)！";
+            rep.recommendation = "重建标准 TB322FC 链式槽位（recovery:1, vbmeta_system:2, boot:3）。";
+            return rep;
+          }
+          if (d.partition_name == "boot") {
+            if (d.rollback_index_location != 3) {
+              rep.verdict = PreflightVerdict::DANGER_RED;
+              rep.summary = "拓扑爆红高危：boot 链式槽位异常 (loc=" +
+                            std::to_string(d.rollback_index_location) + "，应为 3)！";
+              rep.recommendation = "恢复 boot 至标准链式槽位 loc=3。";
+              return rep;
+            }
+            has_boot_chain = true;
+          } else if (d.partition_name == "recovery") {
+            if (d.rollback_index_location != 1) {
+              rep.verdict = PreflightVerdict::DANGER_RED;
+              rep.summary = "拓扑爆红高危：recovery 链式槽位异常 (loc=" +
+                            std::to_string(d.rollback_index_location) + "，应为 1)！";
+              rep.recommendation = "恢复 recovery 至标准链式槽位 loc=1。";
+              return rep;
+            }
+            has_rec_chain = true;
+          } else if (d.partition_name == "vbmeta_system") {
+            if (d.rollback_index_location != 2) {
+              rep.verdict = PreflightVerdict::DANGER_RED;
+              rep.summary = "拓扑爆红高危：vbmeta_system 链式槽位异常 (loc=" +
+                            std::to_string(d.rollback_index_location) + "，应为 2)！";
+              rep.recommendation = "恢复 vbmeta_system 至标准链式槽位 loc=2。";
+              return rep;
+            }
+            has_vbs_chain = true;
+          }
+        } else if (d.tag == 2) {
+          if (d.partition_name == "boot" || d.partition_name == "recovery" ||
+              d.partition_name == "vbmeta_system") {
+            rep.verdict = PreflightVerdict::DANGER_RED;
+            rep.summary = "拓扑爆红高危：vbmeta 将原链式分区 " + d.partition_name +
+                          " 误降为非链内联哈希 -> 免解 BL 必爆红！";
+            rep.recommendation = "必须将 " + d.partition_name + " 恢复为链式描述符，严禁重启！";
+            return rep;
+          }
+        }
+      }
+      if (!has_boot_chain || !has_rec_chain || !has_vbs_chain) {
+        std::string miss;
+        if (!has_boot_chain) miss += " boot(loc=3)";
+        if (!has_rec_chain) miss += " recovery(loc=1)";
+        if (!has_vbs_chain) miss += " vbmeta_system(loc=2)";
+        rep.verdict = PreflightVerdict::DANGER_RED;
+        rep.summary = "拓扑爆红高危：vbmeta 缺失必需链式分区:" + miss + "！";
+        rep.recommendation = "免解 BL 必爆红！请修复 vbmeta 拓扑后再重启。";
+        return rep;
+      }
+    } else if (rep.target_partition == "vbmeta_system" && !live_vbmeta_path.empty()) {
+      // Cross-verify vbmeta_system pubkey against parent vbmeta's chain descriptor (loc=2)!
+      rep.live_vbmeta_info = inspect_image(live_vbmeta_path);
+      bool matched_chain = false;
+      for (const auto& d : rep.live_vbmeta_info.descriptors) {
+        if (d.tag == 4 && d.partition_name == "vbmeta_system") {
+          matched_chain = (d.public_key_sha1 == rep.image_info.public_key_sha1);
+          if (!matched_chain) {
+            rep.verdict = PreflightVerdict::DANGER_RED;
+            rep.summary = "爆红高危：vbmeta_system 公钥 (" +
+                          rep.image_info.public_key_sha1.substr(0, 8) +
+                          ") 与主 vbmeta 链(loc=2)不匹配！";
+            rep.recommendation = "使用 AOSP testkey 重签 vbmeta_system 并同步主 vbmeta。";
+            return rep;
+          }
+          break;
+        }
+      }
+      if (rep.image_info.rollback_index_location != 0) {
+        rep.verdict = PreflightVerdict::DANGER_RED;
+        rep.summary = "爆红高危：vbmeta_system 自身 rollback_index_location 非 0！";
+        rep.recommendation = "重签 vbmeta_system 修正头部字段。";
+        return rep;
+      }
+    }
+
     rep.verdict = PreflightVerdict::SAFE_GREEN;
-    rep.summary = "vbmeta valid (AOSP testkey_rsa4096, flags=" +
-                  std::to_string(rep.image_info.flags) + ")";
+    rep.summary = "拓扑与签名均安全 (AOSP " + rep.image_info.public_key_sha1.substr(0, 8) +
+                  " · flags=0 · " + std::to_string(rep.image_info.descriptors.size()) + " 项)";
     rep.recommendation = "Safe to flash.";
     return rep;
+  }
+
+  // Binary payload header magic check for child partitions (catches cross-partition misflash!)
+  {
+    int mfd = open(image_path.c_str(), O_RDONLY);
+    if (mfd >= 0) {
+      uint8_t mhdr[16] = {};
+      ssize_t mn = pread(mfd, mhdr, sizeof(mhdr), 0);
+      close(mfd);
+      if (mn >= 16) {
+        const bool is_and = (std::memcmp(mhdr, "ANDROID!", 8) == 0);
+        const bool is_vb = (std::memcmp(mhdr, "VNDRBOOT", 8) == 0);
+        const bool is_dt = (mhdr[0] == 0xD7 && mhdr[1] == 0xB7 && mhdr[2] == 0xAB && mhdr[3] == 0x1E) ||
+                           (mhdr[0] == 0xD0 && mhdr[1] == 0x0D && mhdr[2] == 0xFE && mhdr[3] == 0xED);
+        const uint32_t ksz = static_cast<uint32_t>(mhdr[8]) |
+                             (static_cast<uint32_t>(mhdr[9]) << 8) |
+                             (static_cast<uint32_t>(mhdr[10]) << 16) |
+                             (static_cast<uint32_t>(mhdr[11]) << 24);
+        if (rep.target_partition == "boot" && (!is_and || ksz == 0)) {
+          rep.verdict = PreflightVerdict::DANGER_RED;
+          rep.summary = "严重异常：boot 分区缺少有效内核头 (ANDROID! / kernel_size=0) -> 必不开机！";
+          rep.recommendation = "疑似跨分区错刷（如将 init_boot 刷入 boot），请立即恢复正确 boot 镜像！";
+          return rep;
+        }
+        if ((rep.target_partition == "init_boot" || rep.target_partition == "recovery") &&
+            (!is_and || ksz > 0)) {
+          rep.verdict = PreflightVerdict::DANGER_RED;
+          rep.summary = "严重异常：" + rep.target_partition +
+                        " 分区文件头异常（疑似刷错镜像或含独立内核）！";
+          rep.recommendation = "请重新刷入正确的 " + rep.target_partition + " 镜像。";
+          return rep;
+        }
+        if (rep.target_partition == "vendor_boot" && !is_vb) {
+          rep.verdict = PreflightVerdict::DANGER_RED;
+          rep.summary = "严重异常：vendor_boot 缺少 VNDRBOOT 文件头！";
+          rep.recommendation = "请恢复正确的 vendor_boot 镜像。";
+          return rep;
+        }
+        if (rep.target_partition == "dtbo" && !is_dt) {
+          rep.verdict = PreflightVerdict::DANGER_RED;
+          rep.summary = "严重异常：dtbo 缺少 DTBO/FDT 文件头！";
+          rep.recommendation = "请恢复正确的 dtbo 镜像。";
+          return rep;
+        }
+      }
+    }
   }
 
   // Inspect live vbmeta (if supplied) to determine whether partition is Chained or Inline-Hashed!
@@ -867,7 +1029,7 @@ PreflightReport preflight_check(const std::string& image_path,
   if (!live_vbmeta_path.empty()) {
     rep.live_vbmeta_info = inspect_image(live_vbmeta_path);
     if (rep.live_vbmeta_info.has_avb) {
-      rep.vbmeta_flags_disabled = ((rep.live_vbmeta_info.flags & 2U) != 0);
+      rep.vbmeta_flags_disabled = (rep.live_vbmeta_info.flags != 0);
       for (const auto& d : rep.live_vbmeta_info.descriptors) {
         if (d.tag == 4 && d.partition_name == rep.target_partition) {
           rep.vbmeta_has_chain = true;
@@ -885,6 +1047,54 @@ PreflightReport preflight_check(const std::string& image_path,
     } else if (rep.target_partition == "init_boot" || rep.target_partition == "vendor_boot" ||
                rep.target_partition == "dtbo") {
       rep.vbmeta_has_inline_hash = true;
+    }
+  }
+
+  // Hard TB322FC Topology Sanity Check: NEVER report SAFE_GREEN if vbmeta itself has a Red-State
+  // topology for this partition (e.g. boot/recovery downgraded to inline hash, or init_boot/dtbo/
+  // vendor_boot promoted to chain loc > 3, or vbmeta flags != 0)!
+  if (rep.vbmeta_flags_disabled) {
+    rep.verdict = PreflightVerdict::DANGER_RED;
+    rep.summary = "爆红高危：当前主 vbmeta flags=" +
+                  std::to_string(rep.live_vbmeta_info.flags) + " 非 0！";
+    rep.recommendation = "免解 BL 严禁非 0 flags，请修复主 vbmeta。";
+    return rep;
+  }
+  if (rep.target_partition == "boot" || rep.target_partition == "recovery") {
+    const uint32_t exp_loc = (rep.target_partition == "boot") ? 3 : 1;
+    if (rep.vbmeta_has_inline_hash || !rep.vbmeta_has_chain) {
+      rep.verdict = PreflightVerdict::DANGER_RED;
+      rep.summary = "拓扑爆红高危：" + rep.target_partition +
+                    " 在主 vbmeta 中被误降为非链或缺失（原厂要求链式 loc=" +
+                    std::to_string(exp_loc) + "）！";
+      rep.recommendation = "严禁重启！请使用「一键修复异常分区」恢复标准链式拓扑。";
+      return rep;
+    }
+    if (live_chain != nullptr && live_chain->rollback_index_location != exp_loc) {
+      rep.verdict = PreflightVerdict::DANGER_RED;
+      rep.summary = "拓扑爆红高危：" + rep.target_partition + " 链式槽位异常 (loc=" +
+                    std::to_string(live_chain->rollback_index_location) + "，应为 " +
+                    std::to_string(exp_loc) + ")！";
+      rep.recommendation = "请恢复标准链式槽位后再重启。";
+      return rep;
+    }
+  } else if (rep.target_partition == "init_boot" || rep.target_partition == "vendor_boot" ||
+             rep.target_partition == "dtbo") {
+    if (rep.vbmeta_has_chain) {
+      const uint32_t got_loc = live_chain ? live_chain->rollback_index_location : 0;
+      rep.verdict = PreflightVerdict::DANGER_RED;
+      rep.summary = "拓扑爆红高危：" + rep.target_partition + " 被强改链式 (loc=" +
+                    std::to_string(got_loc) + ")，超出 Y700 ABL 槽位上限必爆红！";
+      rep.recommendation = "严禁重启！必须将其恢复为非链内联哈希并同步主 vbmeta。";
+      return rep;
+    }
+    if (!rep.vbmeta_has_inline_hash && rep.live_vbmeta_info.has_avb) {
+      rep.verdict = PreflightVerdict::NEEDS_SIGN_NONCHAINED;
+      rep.summary = rep.target_partition == "init_boot"
+                        ? "主 vbmeta 未包含 init_boot（可能是 A17/358 vbmeta_system 布局，或描述符缺失）"
+                        : ("拓扑异常：主 vbmeta 缺失 " + rep.target_partition + " 内联哈希描述符！");
+      rep.recommendation = "请确认是否需要 A17/358 迁移，或通过非链签名同步写入 vbmeta。";
+      return rep;
     }
   }
 

@@ -2304,8 +2304,103 @@ def patch_i18n(rec_dir: Path) -> None:
 
 
 def patch_wifi_backend(rec_dir: Path) -> None:
-    print("==> Step 9: Enhance twrp_wifi_backend.cpp (Peach v2 bring-up, auto-scan, WPA3/WPA2, dhcpcd, China ping)")
+    print("==> Step 9: Enhance Wi-Fi backend (Peach v2, read-only System WifiConfigStore sync, WPA3, dhcpcd)")
+    wh = rec_dir / "gui2" / "backend" / "wifi_backend.h"
+    replace_once(
+        wh,
+        "struct wifi_network {\n"
+        "  std::string ssid;\n"
+        "  std::string bssid;\n"
+        "  int signal_dbm = 0;\n"
+        "  wifi_security security = wifi_security::OPEN;\n"
+        "};",
+        "struct wifi_network {\n"
+        "  std::string ssid;\n"
+        "  std::string bssid;\n"
+        "  int signal_dbm = 0;\n"
+        "  wifi_security security = wifi_security::OPEN;\n"
+        "  bool has_saved_cred = false;\n"
+        "  bool system_encrypted = false;\n"
+        "};",
+        "bool has_saved_cred",
+        "wifi_backend.h saved-credential flags on wifi_network",
+    )
+    replace_once(
+        wh,
+        "  virtual bool start_connect(const std::string& ssid, wifi_security security,\n"
+        "                             const std::string& password) = 0;",
+        "  virtual bool start_connect(const std::string& ssid, wifi_security security,\n"
+        "                             const std::string& password) = 0;\n"
+        "  virtual bool start_connect_saved(const std::string& /*ssid*/,\n"
+        "                                   wifi_security /*security*/) { return false; }",
+        "start_connect_saved",
+        "wifi_backend.h start_connect_saved virtual method",
+    )
+
+    twh = rec_dir / "gui2" / "backend" / "twrp_wifi_backend.h"
+    replace_once(
+        twh,
+        '#include <thread>\n#include <vector>\n\n#include "wifi_backend.h"',
+        '#include <thread>\n#include <unordered_map>\n#include <vector>\n\n'
+        '#include "gugu_wifi_store.h"\n#include "wifi_backend.h"',
+        "gugu_wifi_store.h",
+        "twrp_wifi_backend.h include gugu_wifi_store.h",
+    )
+    replace_once(
+        twh,
+        "  bool start_connect(const std::string& ssid, wifi_security security,\n"
+        "                     const std::string& password) override;",
+        "  bool start_connect(const std::string& ssid, wifi_security security,\n"
+        "                     const std::string& password) override;\n"
+        "  bool start_connect_saved(const std::string& ssid, wifi_security security) override;",
+        "start_connect_saved",
+        "twrp_wifi_backend.h declare start_connect_saved",
+    )
+    replace_once(
+        twh,
+        "  void run_connect(std::string ssid, wifi_security security, std::string password);",
+        "  void run_connect(std::string ssid, wifi_security security, std::string password);\n"
+        "  void run_connect_internal(const std::string& ssid, wifi_security security,\n"
+        "                            const std::string& password, bool used_saved);",
+        "run_connect_internal",
+        "twrp_wifi_backend.h declare run_connect_internal",
+    )
+    replace_once(
+        twh,
+        "  std::vector<wifi_network> networks_;",
+        "  std::vector<wifi_network> networks_;\n"
+        "  std::unordered_map<std::string, gugu_wifi_store::saved_wifi_entry> saved_creds_;\n"
+        "  std::atomic<bool> auto_connect_on_scan_{ false };",
+        "auto_connect_on_scan_",
+        "twrp_wifi_backend.h saved credentials cache & auto-connect flag",
+    )
+
+    wp = rec_dir / "gui2" / "pages" / "wifi_page.cpp"
+    replace_once(
+        wp,
+        '        char detail[64];\n'
+        '        std::snprintf(detail, sizeof(detail), "%s · %d dBm",\n'
+        '                      security_label(strings, network.security), network.signal_dbm);',
+        '        char detail[128];\n'
+        '        const char* saved_tag =\n'
+        '            network.has_saved_cred\n'
+        '                ? " · 系统已保存（免密直连）"\n'
+        '                : (network.system_encrypted ? " · 系统已加密（需手动输入密码）" : "");\n'
+        '        std::snprintf(detail, sizeof(detail), "%s · %d dBm%s",\n'
+        '                      security_label(strings, network.security), network.signal_dbm,\n'
+        '                      saved_tag);',
+        "系统已保存（免密直连）",
+        "wifi_page.cpp show saved-credential tag on scanned networks",
+    )
+
     wb = rec_dir / "gui2" / "backend" / "twrp_wifi_backend.cpp"
+    replace_once(
+        wb,
+        "#include <chrono>\n",
+        "#include <algorithm>\n#include <chrono>\n",
+        "#include <algorithm>",
+        "twrp_wifi_backend.cpp include <algorithm>",
+    )
     replace_once(
         wb,
         '  note(running ? "Starting WLAN service...\\n" : "Stopping WLAN service...\\n");\n'
@@ -2332,11 +2427,147 @@ def patch_wifi_backend(rec_dir: Path) -> None:
         '    networks_.clear();\n'
         '    connected_.clear();\n'
         '  } else {\n'
+        '    auto_connect_on_scan_.store(true);\n'
         '    start_scan();\n'
         '  }\n'
         '  return true;',
-        "start_scan();",
-        "twrp_wifi_backend.cpp auto-scan immediately after enabling WLAN",
+        "auto_connect_on_scan_.store(true);",
+        "twrp_wifi_backend.cpp auto-scan & auto-connect immediately after enabling WLAN",
+    )
+    replace_once(
+        wb,
+        '  note("Found %zu network(s)\\n", found.size());\n'
+        '  {\n'
+        '    std::lock_guard<std::mutex> lock(mutex_);\n'
+        '    networks_ = std::move(found);\n'
+        '  }\n'
+        '  finish(true);',
+        '  auto saved = gugu_wifi_store::load_all();\n'
+        '  if (saved.sys_plain_count > 0 || saved.sys_encrypted_count > 0) {\n'
+        '    note("已只读同步系统 Wi-Fi（明文可用 %zu / Keystore加密 %zu）\\n",\n'
+        '         saved.sys_plain_count, saved.sys_encrypted_count);\n'
+        '  }\n'
+        '  for (auto& net : found) {\n'
+        '    auto it = saved.by_ssid.find(net.ssid);\n'
+        '    if (it != saved.by_ssid.end()) {\n'
+        '      if (it->second.keystore_encrypted) {\n'
+        '        net.system_encrypted = true;\n'
+        '      } else {\n'
+        '        net.has_saved_cred = true;\n'
+        '      }\n'
+        '    }\n'
+        '  }\n'
+        '  std::sort(found.begin(), found.end(), [&](const wifi_network& a, const wifi_network& b) {\n'
+        '    if (a.has_saved_cred != b.has_saved_cred) return a.has_saved_cred;\n'
+        '    if (a.has_saved_cred && b.has_saved_cred) {\n'
+        '      auto ia = saved.by_ssid.find(a.ssid);\n'
+        '      auto ib = saved.by_ssid.find(b.ssid);\n'
+        '      int64_t ta = ia == saved.by_ssid.end() ? 0 : ia->second.last_used;\n'
+        '      int64_t tb = ib == saved.by_ssid.end() ? 0 : ib->second.last_used;\n'
+        '      if (ta != tb) return ta > tb;\n'
+        '    }\n'
+        '    return a.signal_dbm > b.signal_dbm;\n'
+        '  });\n'
+        '  note("Found %zu network(s)\\n", found.size());\n'
+        '  std::string auto_ssid;\n'
+        '  wifi_security auto_sec = wifi_security::WPA2;\n'
+        '  std::string auto_psk;\n'
+        '  const bool want_auto = auto_connect_on_scan_.exchange(false);\n'
+        '  {\n'
+        '    std::lock_guard<std::mutex> lock(mutex_);\n'
+        '    saved_creds_ = std::move(saved.by_ssid);\n'
+        '    networks_ = std::move(found);\n'
+        '    if (want_auto && connected_.empty()) {\n'
+        '      for (const auto& net : networks_) {\n'
+        '        if (!net.has_saved_cred) continue;\n'
+        '        auto it = saved_creds_.find(net.ssid);\n'
+        '        if (it != saved_creds_.end() && !it->second.keystore_encrypted) {\n'
+        '          auto_ssid = net.ssid;\n'
+        '          auto_sec = net.security;\n'
+        '          auto_psk = it->second.psk;\n'
+        '          state_ = wifi_state::CONNECTING;\n'
+        '          break;\n'
+        '        }\n'
+        '      }\n'
+        '    }\n'
+        '  }\n'
+        '  if (!auto_ssid.empty()) {\n'
+        '    note("匹配到系统已保存热点 %s，正在自动免密连接...\\n", auto_ssid.c_str());\n'
+        '    run_connect_internal(auto_ssid, auto_sec, auto_psk, true);\n'
+        '    return;\n'
+        '  }\n'
+        '  finish(true);',
+        "gugu_wifi_store::load_all()",
+        "twrp_wifi_backend.cpp annotate system-saved networks, sort to top, and auto-connect on enable",
+    )
+    replace_once(
+        wb,
+        'void twrp_wifi_backend::run_connect(std::string ssid, wifi_security security,\n'
+        '                                    std::string password) {\n'
+        '  note("Connecting to %s...\\n", ssid.c_str());',
+        'bool twrp_wifi_backend::start_connect_saved(const std::string& ssid,\n'
+        '                                            wifi_security security) {\n'
+        '  if (ssid.empty()) return false;\n'
+        '  gugu_wifi_store::saved_wifi_entry entry;\n'
+        '  bool found = false;\n'
+        '  {\n'
+        '    std::lock_guard<std::mutex> lock(mutex_);\n'
+        '    auto it = saved_creds_.find(ssid);\n'
+        '    if (it != saved_creds_.end() && !it->second.keystore_encrypted) {\n'
+        '      entry = it->second;\n'
+        '      found = true;\n'
+        '    }\n'
+        '  }\n'
+        '  if (!found) {\n'
+        '    auto fresh = gugu_wifi_store::load_all();\n'
+        '    auto it = fresh.by_ssid.find(ssid);\n'
+        '    if (it != fresh.by_ssid.end() && !it->second.keystore_encrypted) {\n'
+        '      entry = it->second;\n'
+        '      found = true;\n'
+        '    }\n'
+        '  }\n'
+        '  if (!found) return false;\n'
+        '  if (!begin(wifi_state::CONNECTING)) return false;\n'
+        '  worker_ = std::thread([this, ssid, security, psk = entry.psk]() {\n'
+        '    run_connect_internal(ssid, security, psk, true);\n'
+        '  });\n'
+        '  return true;\n'
+        '}\n\n'
+        'void twrp_wifi_backend::run_connect(std::string ssid, wifi_security security,\n'
+        '                                    std::string password) {\n'
+        '  run_connect_internal(ssid, security, password, false);\n'
+        '}\n\n'
+        'void twrp_wifi_backend::run_connect_internal(const std::string& ssid,\n'
+        '                                             wifi_security security,\n'
+        '                                             const std::string& password,\n'
+        '                                             bool used_saved) {\n'
+        '  note("Connecting to %s...\\n", ssid.c_str());',
+        "run_connect_internal(const std::string& ssid,",
+        "twrp_wifi_backend.cpp start_connect_saved & run_connect_internal",
+    )
+    replace_once(
+        wb,
+        '  if (!connected) {\n'
+        '    note("Failed to connect: timed out or the password was refused\\n");\n'
+        '    finish(false);\n'
+        '    return;\n'
+        '  }',
+        '  if (!connected) {\n'
+        '    if (used_saved) {\n'
+        '      std::lock_guard<std::mutex> lock(mutex_);\n'
+        '      saved_creds_.erase(ssid);\n'
+        '      for (auto& n : networks_) {\n'
+        '        if (n.ssid == ssid) n.has_saved_cred = false;\n'
+        '      }\n'
+        '      note("系统已保存密码认证失败（密码可能已变更），请重新点选该网络手动输入密码\\n");\n'
+        '    } else {\n'
+        '      note("Failed to connect: timed out or the password was refused\\n");\n'
+        '    }\n'
+        '    finish(false);\n'
+        '    return;\n'
+        '  }',
+        "系统已保存密码认证失败",
+        "twrp_wifi_backend.cpp clear failed system-saved entry in memory so user can type new password",
     )
     replace_once(
         wb,
@@ -2389,6 +2620,10 @@ def patch_wifi_backend(rec_dir: Path) -> None:
         wb,
         '  note("Connected\\n");',
         '  run("mkdir -p /tmp/recovery /etc && if [ ! -s /tmp/recovery/dns.conf ]; then printf \\"nameserver 223.5.5.5\\\\nnameserver 119.29.29.29\\\\nnameserver 1.1.1.1\\\\nnameserver 8.8.8.8\\\\n\\" > /tmp/recovery/dns.conf; fi && chmod 0666 /tmp/recovery/dns.conf && cp /tmp/recovery/dns.conf /etc/resolv.conf && chmod 0666 /etc/resolv.conf");\n'
+        '  {\n'
+        '    std::lock_guard<std::mutex> lock(mutex_);\n'
+        '    connected_ = ssid;\n'
+        '  }\n'
         '  note("Connected\\n");',
         "/tmp/recovery/dns.conf",
         "twrp_wifi_backend.cpp preserve router DNS from dhcpcd hook + fallback",
@@ -2642,6 +2877,28 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
         "  }",
         "set_bottom_navigation_active(navigation_view, ui, active_nav)",
         "gui2.cpp dynamically update bottom dock active tab highlight on every page navigation",
+    )
+    replace_once(
+        g2,
+        "  // Legacy skips the password page for an open network.\n"
+        "  if (network.security == gui2_backend::wifi_security::OPEN) {\n"
+        "    wifi_start(wifi_job::CONNECT,\n"
+        "               wifi->start_connect(network.ssid, network.security, std::string()));\n"
+        "    return;\n"
+        "  }",
+        "  // Skip password page for open networks OR networks with saved System/REC credentials!\n"
+        "  if (network.security == gui2_backend::wifi_security::OPEN) {\n"
+        "    wifi_start(wifi_job::CONNECT,\n"
+        "               wifi->start_connect(network.ssid, network.security, std::string()));\n"
+        "    return;\n"
+        "  }\n"
+        "  if (network.has_saved_cred) {\n"
+        "    wifi_start(wifi_job::CONNECT,\n"
+        "               wifi->start_connect_saved(network.ssid, network.security));\n"
+        "    return;\n"
+        "  }",
+        "wifi->start_connect_saved",
+        "gui2.cpp direct passwordless connect for saved System/REC Wi-Fi networks",
     )
     replace_once(
         g2,
