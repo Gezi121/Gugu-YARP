@@ -1,0 +1,11 @@
+cc_binary {
+    name: "fox_spu_check",
+    recovery: true,
+    srcs: ["fox_spu_check.cpp"],
+    shared_libs: ["libbinder_ndk"],
+    cppflags: [
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+    ],
+}

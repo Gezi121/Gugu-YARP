@@ -88,6 +88,106 @@ bool copy_raw_file(const std::string& src, const std::string& dst) {
   return true;
 }
 
+bool verify_written_block(const std::string& src_file, const std::string& dst_blk) {
+  int f1 = open(src_file.c_str(), O_RDONLY);
+  int f2 = open(dst_blk.c_str(), O_RDONLY);
+  if (f1 < 0 || f2 < 0) {
+    if (f1 >= 0) close(f1);
+    if (f2 >= 0) close(f2);
+    return false;
+  }
+  struct stat st{};
+  if (fstat(f1, &st) != 0 || st.st_size <= 0) {
+    close(f1);
+    close(f2);
+    return false;
+  }
+  uint64_t left = static_cast<uint64_t>(st.st_size);
+  std::vector<uint8_t> b1(512 * 1024), b2(512 * 1024);
+  bool same = true;
+  while (left > 0) {
+    size_t want = static_cast<size_t>(std::min<uint64_t>(b1.size(), left));
+    size_t g1 = 0, g2 = 0;
+    while (g1 < want) {
+      ssize_t n = read(f1, b1.data() + g1, want - g1);
+      if (n <= 0) { same = false; break; }
+      g1 += static_cast<size_t>(n);
+    }
+    while (same && g2 < want) {
+      ssize_t n = read(f2, b2.data() + g2, want - g2);
+      if (n <= 0) { same = false; break; }
+      g2 += static_cast<size_t>(n);
+    }
+    if (!same || std::memcmp(b1.data(), b2.data(), want) != 0) {
+      same = false;
+      break;
+    }
+    left -= want;
+  }
+  close(f1);
+  close(f2);
+  return same;
+}
+
+bool flash_file_verified(const std::string& src_file, const std::string& dst_blk) {
+  if (!copy_raw_file(src_file, dst_blk)) return false;
+  sync();
+  return verify_written_block(src_file, dst_blk);
+}
+
+bool vbmeta_preserves_tb322fc_chains(const std::string& old_vbm_path,
+                                     const std::string& new_vbm_path, std::string* err) {
+  auto old_v = gugu_avb::inspect_image(old_vbm_path);
+  auto new_v = gugu_avb::inspect_image(new_vbm_path);
+  if (!new_v.has_avb || new_v.is_footer || !new_v.sig_verified) {
+    if (err) *err = "新 vbmeta 签名自校验失败";
+    return false;
+  }
+  // Ensure every existing chain descriptor in old vbmeta (boot loc=3, recovery loc=1,
+  // vbmeta_system loc=2) is still chained at the same rollback_index_location, and no
+  // chain descriptor exceeds ABL's 0..3 rollback index slots!
+  for (const auto& nd : new_v.descriptors) {
+    if (nd.tag == 4 && nd.rollback_index_location > 3) {
+      if (err) *err = "新 vbmeta 含非法高槽位链式描述符 " + nd.partition_name +
+                      " (loc=" + std::to_string(nd.rollback_index_location) + " > 3)";
+      return false;
+    }
+  }
+  if (old_v.has_avb && !old_v.is_footer) {
+    for (const auto& od : old_v.descriptors) {
+      if (od.tag != 4) continue;
+      bool kept = false;
+      for (const auto& nd : new_v.descriptors) {
+        if (nd.tag == 4 && nd.partition_name == od.partition_name &&
+            nd.rollback_index_location == od.rollback_index_location) {
+          kept = true;
+          break;
+        }
+      }
+      if (!kept) {
+        if (err) *err = "新 vbmeta 丢失原链式分区 " + od.partition_name +
+                        " (loc=" + std::to_string(od.rollback_index_location) + ")";
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool resolve_safe_chained_for_vbmeta(const std::string& vbm_path, const std::string& part,
+                                     bool fallback) {
+  if (!vbm_path.empty()) {
+    auto vinfo = gugu_avb::inspect_image(vbm_path);
+    for (const auto& d : vinfo.descriptors) {
+      if (d.tag == 4 && d.partition_name == part) return true;
+      if (d.tag == 2 && d.partition_name == part) return false;
+    }
+  }
+  if (part == "boot" || part == "recovery" || part == "vbmeta_system") return true;
+  if (part == "init_boot" || part == "vendor_boot" || part == "dtbo") return false;
+  return fallback;
+}
+
 std::string resolve_block(const std::string& part, const std::string& suffix) {
   std::string slotted = std::string(kBlockDir) + "/" + part + suffix;
   if (access(slotted.c_str(), R_OK) == 0) return slotted;
@@ -278,12 +378,16 @@ bool gugu_services::sign_image_for_flash(const std::string& image_path,
   std::string signed_img = "/tmp/gugu_avb_flash/" + part + "_signed.img";
   std::string signed_vbm = "/tmp/gugu_avb_flash/vbmeta_signed.img";
 
+  // Enforce live vbmeta's real chain/hash topology so pre-flash auto-sign NEVER
+  // downgrades boot/recovery chains or overflows ABL rollback slots (0..3)!
+  const bool safe_chained = resolve_safe_chained_for_vbmeta(vbm, part, chained_mode);
+
   gugu_avb::SignOptions sopts;
-  sopts.mode = chained_mode ? gugu_avb::SignMode::CHAINED : gugu_avb::SignMode::NON_CHAINED;
+  sopts.mode = safe_chained ? gugu_avb::SignMode::CHAINED : gugu_avb::SignMode::NON_CHAINED;
   sopts.partition_name = part;
   sopts.ref_image_path = ref;
   bool need_vbm = (!vbm.empty()) &&
-                  ((part != "boot" && part != "recovery") || !chained_mode);
+                  ((part != "boot" && part != "recovery") || !safe_chained);
   if (need_vbm) {
     sopts.vbmeta_in_path = vbm;
     sopts.vbmeta_out_path = signed_vbm;
@@ -454,44 +558,15 @@ void gugu_services::start_arb_sync_resign() {
   if (busy_.exchange(true)) return;
   join_worker();
   worker_ = std::thread([this]() {
-    const std::string suf = active_slot_suffix();
-    auto arb = gugu_avb::inspect_arb(suf, kBlockDir);
-    const std::string vbm = resolve_block("vbmeta", suf);
-    const std::string boot_blk = resolve_block("boot", suf);
-    mkdir("/tmp/gugu_avb_work", 0755);
-    bool ok = false;
-    std::string msg;
-    if (boot_blk.empty() || arb.max_avb_rollback == 0) {
-      msg = "当前槽位无高于 0 的 AVB 回滚索引，无需对齐";
-      ok = true;
-    } else {
-      std::string tmp_in = "/tmp/gugu_avb_work/arb_boot_in.img";
-      std::string tmp_out = "/tmp/gugu_avb_work/arb_boot_out.img";
-      gugu_avb::SignOptions sopts;
-      sopts.mode = gugu_avb::SignMode::CHAINED;
-      sopts.partition_name = "boot";
-      sopts.ref_image_path = boot_blk;
-      sopts.rollback_index_override = static_cast<int64_t>(arb.max_avb_rollback);
-      if (copy_raw_file(boot_blk, tmp_in)) {
-        auto sres = gugu_avb::sign_image(tmp_in, tmp_out, sopts);
-        if (sres.ok && copy_raw_file(tmp_out, boot_blk)) {
-          ok = true;
-          msg = "[实验性] 已将 boot" + suf + " AVB 回滚索引对齐至 " +
-                std::to_string(arb.max_avb_rollback) + " 并重签通过";
-        } else {
-          msg = sres.message;
-        }
-      } else {
-        msg = "读取当前 boot 分区失败";
-      }
-    }
+    // Strictly read-only ARB audit: NEVER raise boot's rollback index to match vbmeta_system's
+    // newer timestamp, because QCOM RPMB permanently ratchets up rollback slot 3 and would
+    // cause older kernels / switch zips to Red-State!
+    refresh_avb_status();
     {
       std::lock_guard<std::mutex> lk(mu_);
-      avb_banner_err_ = !ok;
-      avb_banner_ = msg;
+      avb_banner_err_ = false;
+      avb_banner_ = "已完成只读防回滚索引检测（为防 RPMB 槽位永久抬高导致旧内核爆红，本功能仅做安全检测，不修改分区回滚值）";
     }
-    refresh_avb_status();
-    home_dirty_.store(true);
     busy_.store(false);
     dirty_.store(true);
   });
@@ -546,6 +621,369 @@ void gugu_services::start_sign_partition(size_t index, bool chained_mode) {
   });
 }
 
+void gugu_services::start_manual_avb_sign(const gugu_manual_avb_request& req) {
+  if (busy_.exchange(true)) return;
+  join_worker();
+  worker_ = std::thread([this, req]() {
+    static constexpr const char* kAllParts[8] = {
+        "boot",     "init_boot", "vendor_boot",   "dtbo",
+        "recovery", "vbmeta",    "vbmeta_system", "vbmeta_vendor",
+    };
+    static constexpr const char* kSchemeTags[4] = {"chained", "nonchained", "aosp", "custom"};
+    static constexpr const char* kSchemeZh[4] = {"链式签名", "非链签名", "AOSP标准", "自定义"};
+
+    const int pidx = std::clamp(req.part_idx, 0, 7);
+    const int sc = std::clamp(req.scheme, 0, 3);
+    const std::string part = kAllParts[pidx];
+    const std::string suf = active_slot_suffix();
+    const bool is_vbm_self = (pidx >= 5);
+
+    auto finish = [&](bool ok, const std::string& msg) {
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        avb_banner_err_ = !ok;
+        avb_banner_ = msg;
+      }
+      if (ok && req.flash_to_device) {
+        refresh_avb_status();
+        home_dirty_.store(true);
+      }
+      busy_.store(false);
+      dirty_.store(true);
+    };
+
+    mkdir("/tmp/gugu_avb_manual", 0755);
+    std::string src_path;
+    if (req.use_device_part) {
+      const std::string blk = resolve_block(part, suf);
+      if (blk.empty()) {
+        finish(false, "未找到本机当前槽位分区：" + part + suf);
+        return;
+      }
+      src_path = "/tmp/gugu_avb_manual/" + part + "_dev_src.img";
+      if (!copy_raw_file(blk, src_path)) {
+        finish(false, "读取本机分区失败：" + blk);
+        return;
+      }
+    } else {
+      if (req.target_img_path.empty() || access(req.target_img_path.c_str(), R_OK) != 0) {
+        finish(false, "请先选择待签名的 " + part + " 镜像文件（或打开「直接使用本机分区」）");
+        return;
+      }
+      src_path = req.target_img_path;
+    }
+
+    const std::string key_pem = (sc == 3) ? req.custom_key_pem : "";
+    if (!key_pem.empty() && access(key_pem.c_str(), R_OK) != 0) {
+      finish(false, "无法读取自定义私钥文件：" + key_pem);
+      return;
+    }
+    const int flags_override = (sc == 3 && req.custom_disable_verity) ? 2 : 0;
+
+    char tsbuf[32] = {};
+    time_t now = time(nullptr);
+    struct tm tmv {};
+    localtime_r(&now, &tmv);
+    strftime(tsbuf, sizeof(tsbuf), "%Y%m%d_%H%M%S", &tmv);
+
+    auto make_export_dir = [&]() -> std::string {
+      std::string root = "/sdcard/Download/gugu";
+      if (access("/sdcard", W_OK) == 0) {
+        mkdir("/sdcard/Download", 0775);
+        mkdir(root.c_str(), 0775);
+      } else {
+        root = "/tmp/gugu";
+        mkdir(root.c_str(), 0775);
+      }
+      std::string dir = root + "/AVB_" + part + "_" + kSchemeTags[sc] + "_" + tsbuf;
+      mkdir(dir.c_str(), 0775);
+      return dir;
+    };
+
+    const std::string out_signed = "/tmp/gugu_avb_manual/" + part + "_signed.img";
+    const std::string out_vbm = "/tmp/gugu_avb_manual/vbmeta_signed.img";
+    unlink(out_signed.c_str());
+    unlink(out_vbm.c_str());
+
+    if (is_vbm_self) {
+      auto res = gugu_avb::resign_vbmeta(src_path, out_signed, key_pem, flags_override, -1);
+      if (!res.ok) {
+        finish(false, "重签 " + part + " 失败：" + res.message);
+        return;
+      }
+      auto chk = gugu_avb::inspect_image(out_signed);
+      if (!chk.has_avb || !chk.sig_verified) {
+        finish(false, "重签后自校验失败：" + part);
+        return;
+      }
+      const std::string kshort =
+          res.public_key_sha1.size() >= 8 ? res.public_key_sha1.substr(0, 8) : res.public_key_sha1;
+      const std::string dir = make_export_dir();
+      const std::string exp_img = dir + "/" + part + "_signed.img";
+      if (!copy_raw_file(out_signed, exp_img)) {
+        finish(false, "导出签名镜像失败：" + exp_img);
+        return;
+      }
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        last_signed_ = gugu_signed_artifact{};
+        last_signed_.valid = true;
+        last_signed_.partition = part;
+        last_signed_.slot = suf;
+        last_signed_.scheme_desc = std::string(kSchemeZh[sc]) + " · flags=" +
+                                   std::to_string(flags_override);
+        last_signed_.verify_detail = "SIG OK (key=" + kshort + ")";
+        last_signed_.out_dir = dir;
+        last_signed_.signed_part_path = exp_img;
+      }
+      finish(true, "[签名完成] " + part + "_signed.img (" + kSchemeZh[sc] + " · key=" + kshort +
+                       ")\n已输出至：" + dir);
+      return;
+    }
+
+    // Partition image (boot / init_boot / vendor_boot / dtbo / recovery)
+    std::string vbm_src;
+    if (req.use_device_vbmeta) {
+      vbm_src = resolve_block("vbmeta", suf);
+      if (vbm_src.empty()) {
+        finish(false, "未找到本机 vbmeta" + suf + "，请取消勾选并自选外部 vbmeta.img");
+        return;
+      }
+    } else {
+      if (req.vbmeta_img_path.empty() || access(req.vbmeta_img_path.c_str(), R_OK) != 0) {
+        finish(false, "请先选择外部 vbmeta.img（或勾选「vbmeta 使用本机当前分区」）");
+        return;
+      }
+      vbm_src = req.vbmeta_img_path;
+    }
+
+    bool use_chained = false;
+    if (sc == 0) {
+      use_chained = true;
+    } else if (sc == 1) {
+      use_chained = false;
+    } else if (sc == 2) {
+      // AOSP Standard: preserve vbmeta's existing chain/hash topology automatically
+      auto vinfo = gugu_avb::inspect_image(vbm_src);
+      bool vbm_chains_it = false;
+      bool vbm_hashes_it = false;
+      for (const auto& d : vinfo.descriptors) {
+        if (d.tag == 4 && d.partition_name == part) vbm_chains_it = true;
+        if (d.tag == 2 && d.partition_name == part) vbm_hashes_it = true;
+      }
+      if (vbm_chains_it)
+        use_chained = true;
+      else if (vbm_hashes_it)
+        use_chained = false;
+      else
+        use_chained = (part == "boot" || part == "recovery");
+    } else {
+      use_chained = req.custom_chained;
+    }
+
+    bool already_chained_same_key = false;
+    if (use_chained && key_pem.empty() && flags_override == 0) {
+      auto vinfo = gugu_avb::inspect_image(vbm_src);
+      for (const auto& d : vinfo.descriptors) {
+        if (d.tag == 4 && d.partition_name == part &&
+            d.public_key_sha1 == "2597c218aae470a130f61162feaae70afd97f011") {
+          already_chained_same_key = true;
+          break;
+        }
+      }
+    }
+
+    gugu_avb::SignOptions sopts;
+    sopts.mode = use_chained ? gugu_avb::SignMode::CHAINED : gugu_avb::SignMode::NON_CHAINED;
+    sopts.partition_name = part;
+    sopts.key_pem_path = key_pem;
+    sopts.ref_image_path = resolve_block(part, suf);
+    if (!already_chained_same_key) {
+      sopts.vbmeta_in_path = vbm_src;
+      sopts.vbmeta_out_path = out_vbm;
+    }
+    sopts.flags_override = flags_override;
+
+    auto res = gugu_avb::sign_image(src_path, out_signed, sopts);
+    if (!res.ok) {
+      finish(false, "签名失败 (" + part + ")：" + res.message);
+      return;
+    }
+
+    std::string final_vbm = res.vbmeta_updated ? out_vbm : vbm_src;
+    std::string mig_vbs;
+    if (part == "init_boot" && req.use_device_vbmeta && sc != 3) {
+      const std::string vbs_blk = resolve_block("vbmeta_system", suf);
+      if (!vbs_blk.empty() && gugu_avb::vbmeta_system_owns_init_boot(vbs_blk)) {
+        std::string tmp_vbs = "/tmp/gugu_avb_manual/vbmeta_system_migrated.img";
+        std::string tmp_vbm = "/tmp/gugu_avb_manual/vbmeta_migrated.img";
+        auto mr = gugu_avb::migrate_init_boot_from_vbmeta_system(vbs_blk, tmp_vbs, vbm_src,
+                                                                 tmp_vbm, out_signed, key_pem);
+        if (mr.ok) {
+          mig_vbs = tmp_vbs;
+          final_vbm = tmp_vbm;
+          res.vbmeta_updated = true;
+        }
+      }
+    }
+
+    std::string verify_detail;
+    if (!gugu_avb::verify_parent_child(final_vbm, out_signed, part, &verify_detail)) {
+      finish(false, "签名后 AVB 双向校验未通过（已拦截）：" + verify_detail);
+      return;
+    }
+
+    const std::string mode_desc = std::string(kSchemeZh[sc]) + "/" +
+                                  (use_chained ? "链式" : "非链");
+    const std::string dir = make_export_dir();
+    const std::string exp_part = dir + "/" + part + "_signed.img";
+    std::string exp_vbm;
+    std::string exp_vbs;
+    bool ok = copy_raw_file(out_signed, exp_part);
+    std::string extra;
+    if (ok && res.vbmeta_updated) {
+      exp_vbm = dir + "/vbmeta_signed.img";
+      ok = copy_raw_file(final_vbm, exp_vbm);
+      extra = " + vbmeta_signed.img";
+    }
+    if (ok && !mig_vbs.empty()) {
+      exp_vbs = dir + "/vbmeta_system_migrated.img";
+      copy_raw_file(mig_vbs, exp_vbs);
+      extra += " + vbmeta_system";
+    }
+    if (!ok) {
+      finish(false, "导出签名镜像失败：" + dir);
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      last_signed_ = gugu_signed_artifact{};
+      last_signed_.valid = true;
+      last_signed_.partition = part;
+      last_signed_.slot = suf;
+      last_signed_.scheme_desc = mode_desc;
+      last_signed_.verify_detail = verify_detail;
+      last_signed_.out_dir = dir;
+      last_signed_.signed_part_path = exp_part;
+      last_signed_.signed_vbmeta_path = exp_vbm;
+      last_signed_.migrated_vbs_path = exp_vbs;
+    }
+    finish(true, "[签名完成] " + part + "_signed.img" + extra + " (" + mode_desc + " · " +
+                     verify_detail + ")\n已输出至：" + dir);
+  });
+}
+
+gugu_signed_artifact gugu_services::last_signed_artifact() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return last_signed_;
+}
+
+void gugu_services::start_flash_last_signed() {
+  if (busy_.exchange(true)) return;
+  join_worker();
+  gugu_signed_artifact art;
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    art = last_signed_;
+  }
+  worker_ = std::thread([this, art]() {
+    auto finish = [&](bool ok, const std::string& msg) {
+      {
+        std::lock_guard<std::mutex> lk(mu_);
+        avb_banner_err_ = !ok;
+        avb_banner_ = msg;
+      }
+      if (ok) {
+        refresh_avb_status();
+        home_dirty_.store(true);
+      }
+      busy_.store(false);
+      dirty_.store(true);
+    };
+
+    if (!art.valid || art.signed_part_path.empty() ||
+        access(art.signed_part_path.c_str(), R_OK) != 0) {
+      finish(false, "未找到可刷入的已签名镜像，请先执行签名");
+      return;
+    }
+    const std::string suf = active_slot_suffix();
+    const std::string live_vbm = resolve_block("vbmeta", suf);
+    const bool is_vbm_self = (art.partition == "vbmeta" || art.partition == "vbmeta_system" ||
+                              art.partition == "vbmeta_vendor");
+    if (is_vbm_self) {
+      auto chk = gugu_avb::inspect_image(art.signed_part_path);
+      if (!chk.has_avb || !chk.sig_verified) {
+        finish(false, "刷前复检失败：vbmeta 签名异常（已拦截）");
+        return;
+      }
+      if (art.partition == "vbmeta" && !live_vbm.empty()) {
+        std::string terr;
+        if (!vbmeta_preserves_tb322fc_chains(live_vbm, art.signed_part_path, &terr)) {
+          finish(false, "刷前拓扑拦截防爆红：" + terr);
+          return;
+        }
+      }
+    } else {
+      const std::string vbm_ref = !art.signed_vbmeta_path.empty() ? art.signed_vbmeta_path : live_vbm;
+      if (!art.signed_vbmeta_path.empty() && !live_vbm.empty()) {
+        std::string terr;
+        if (!vbmeta_preserves_tb322fc_chains(live_vbm, art.signed_vbmeta_path, &terr)) {
+          finish(false, "刷前拓扑拦截防爆红：" + terr);
+          return;
+        }
+      }
+      std::string detail;
+      if (!vbm_ref.empty() &&
+          !gugu_avb::verify_parent_child(vbm_ref, art.signed_part_path, art.partition, &detail)) {
+        finish(false, "刷前 AVB 复检未通过（已拦截防爆红）：" + detail);
+        return;
+      }
+    }
+
+    // Auto-backup original live partition + vbmeta before writing a single byte!
+    const std::string dst_blk = resolve_block(art.partition, suf);
+    if (dst_blk.empty()) {
+      finish(false, "未找到目标分区块设备：" + art.partition + suf);
+      return;
+    }
+    if (access("/sdcard", W_OK) == 0) {
+      char ts[32] = {};
+      time_t now = time(nullptr);
+      struct tm tmv {};
+      localtime_r(&now, &tmv);
+      strftime(ts, sizeof(ts), "%Y%m%d_%H%M%S", &tmv);
+      mkdir("/sdcard/Download", 0775);
+      mkdir("/sdcard/Download/gugu", 0775);
+      std::string bdir = std::string("/sdcard/Download/gugu/AutoBackup_") + ts;
+      mkdir(bdir.c_str(), 0775);
+      copy_raw_file(dst_blk, bdir + "/" + art.partition + suf + "_orig.img");
+      if (!live_vbm.empty() && !is_vbm_self)
+        copy_raw_file(live_vbm, bdir + "/vbmeta" + suf + "_orig.img");
+    }
+
+    if (!flash_file_verified(art.signed_part_path, dst_blk)) {
+      finish(false, "写入目标分区或回读校验失败：" + art.partition + suf);
+      return;
+    }
+    std::string extra;
+    if (!art.signed_vbmeta_path.empty()) {
+      if (live_vbm.empty() || !flash_file_verified(art.signed_vbmeta_path, live_vbm)) {
+        finish(false, "写入同步后的 vbmeta" + suf + " 或回读校验失败");
+        return;
+      }
+      extra += " + vbmeta" + suf;
+    }
+    if (!art.migrated_vbs_path.empty()) {
+      const std::string vbs_blk = resolve_block("vbmeta_system", suf);
+      if (!vbs_blk.empty() && flash_file_verified(art.migrated_vbs_path, vbs_blk)) {
+        extra += " + vbmeta_system" + suf;
+      }
+    }
+    finish(true, "[已安全刷入并回读校验通过] " + art.partition + suf + extra + " (" +
+                     art.scheme_desc + " · " + art.verify_detail + ")");
+  });
+}
+
 void gugu_services::start_resign_all_risky(bool chained_mode) {
   if (busy_.exchange(true)) return;
   join_worker();
@@ -562,12 +1000,20 @@ void gugu_services::start_resign_all_risky(bool chained_mode) {
       if (pf.verdict == gugu_avb::PreflightVerdict::SAFE_GREEN) continue;
       std::string tmp_in = std::string("/tmp/gugu_avb_work/") + p + "_in.img";
       std::string signed_img, signed_vbm, err;
-      bool use_chain = chained_mode || std::string(p) == "boot" || std::string(p) == "recovery";
+      // Strictly follow live vbmeta topology (boot/recovery = Chained, init_boot/vendor_boot/dtbo = Non-chained)
+      const bool use_chain = resolve_safe_chained_for_vbmeta(vbm, p, chained_mode);
       if (copy_raw_file(blk, tmp_in) &&
           sign_image_for_flash(tmp_in, std::string("/") + p, use_chain, &signed_img, &signed_vbm,
-                               &err) &&
-          copy_raw_file(signed_img, blk) && flash_vbmeta_if_updated(signed_vbm, &err)) {
-        ++fixed;
+                               &err)) {
+        std::string terr;
+        if (!signed_vbm.empty() && !vbmeta_preserves_tb322fc_chains(vbm, signed_vbm, &terr)) {
+          last_err = "拓扑拦截防爆红：" + terr;
+        } else if (flash_file_verified(signed_img, blk) &&
+                   (signed_vbm.empty() || flash_file_verified(signed_vbm, vbm))) {
+          ++fixed;
+        } else {
+          last_err = std::string("写入或回读校验失败：") + p + suf;
+        }
       } else {
         last_err = err;
       }

@@ -13,6 +13,7 @@
 #include <ctime>
 #include <fstream>
 #include <regex>
+#include <set>
 #include <sstream>
 
 namespace gugu_patcher {
@@ -195,6 +196,141 @@ std::string find_tool(const char* name) {
   return "";
 }
 
+enum class AssetMagic { ANY = 0, ELF = 1, ZIP = 2 };
+
+bool verify_downloaded_magic(const std::string& path, AssetMagic magic, std::string* why) {
+  struct stat st{};
+  if (stat(path.c_str(), &st) != 0 || st.st_size < 4096) {
+    if (why) *why = "file too small (" + std::to_string(st.st_size) + " B)";
+    return false;
+  }
+  if (magic == AssetMagic::ANY) return true;
+  uint8_t hdr[4] = {};
+  int fd = open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  ssize_t n = read(fd, hdr, 4);
+  close(fd);
+  if (n != 4) return false;
+  if (magic == AssetMagic::ELF) {
+    if (hdr[0] == 0x7F && hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F') return true;
+    if (why) *why = "not an ELF binary (mirror likely returned HTML error page)";
+    return false;
+  }
+  if (magic == AssetMagic::ZIP) {
+    if (hdr[0] == 'P' && hdr[1] == 'K' && hdr[2] == 0x03 && hdr[3] == 0x04) return true;
+    if (why) *why = "not a valid ZIP/APK archive (mirror likely returned HTML error page)";
+    return false;
+  }
+  return true;
+}
+
+std::string strip_mirror_prefix(const std::string& url) {
+  auto pos = url.find("https://github.com/");
+  if (pos != std::string::npos && pos > 0) return url.substr(pos);
+  pos = url.find("https://objects.githubusercontent.com/");
+  if (pos != std::string::npos && pos > 0) return url.substr(pos);
+  return url;
+}
+
+bool download_with_failover(const PatchRequest& req, const std::string& raw_or_mirrored_url,
+                            const std::string& dst_path, AssetMagic magic,
+                            std::string* err_out) {
+  const std::string base_url = strip_mirror_prefix(raw_or_mirrored_url);
+  std::vector<gugu_http::MirrorMode> order;
+  order.push_back(req.mirror);
+  for (gugu_http::MirrorMode m :
+       {gugu_http::MirrorMode::GHFAST_TOP, gugu_http::MirrorMode::GH_PROXY_ORG,
+        gugu_http::MirrorMode::DIRECT}) {
+    if (std::find(order.begin(), order.end(), m) == order.end()) order.push_back(m);
+  }
+
+  gugu_http::HttpOptions dl_opts;
+  dl_opts.timeout_sec = 45;
+  dl_opts.proxy_url = req.proxy_url;
+
+  std::string last_err;
+  for (size_t i = 0; i < order.size(); ++i) {
+    const std::string try_url = gugu_http::apply_mirror(base_url, order[i], req.custom_mirror);
+    if (i > 0) {
+      log_line(req, "主线路下载失败，自动切换备用线路重试 -> " + try_url.substr(0, 72));
+    }
+    auto dl = gugu_http::download_file(try_url, dst_path, dl_opts);
+    if (!dl.ok()) {
+      last_err = dl.error.empty() ? ("HTTP " + std::to_string(dl.status_code)) : dl.error;
+      unlink(dst_path.c_str());
+      continue;
+    }
+    std::string why;
+    if (!verify_downloaded_magic(dst_path, magic, &why)) {
+      last_err = why;
+      unlink(dst_path.c_str());
+      continue;
+    }
+    return true;
+  }
+  if (err_out) *err_out = last_err;
+  return false;
+}
+
+bool fetch_release_via_html_mirror(const std::string& slug, gugu_http::MirrorMode mirror,
+                                   const std::string& custom_mirror, const std::string& proxy_url,
+                                   ReleaseInfo* out) {
+  std::vector<gugu_http::MirrorMode> order;
+  order.push_back(mirror);
+  for (gugu_http::MirrorMode m :
+       {gugu_http::MirrorMode::GHFAST_TOP, gugu_http::MirrorMode::GH_PROXY_ORG,
+        gugu_http::MirrorMode::DIRECT}) {
+    if (std::find(order.begin(), order.end(), m) == order.end()) order.push_back(m);
+  }
+  gugu_http::HttpOptions opts;
+  opts.timeout_sec = 25;
+  opts.proxy_url = proxy_url;
+
+  std::string tag;
+  for (gugu_http::MirrorMode m : order) {
+    const std::string rel_url =
+        gugu_http::apply_mirror("https://github.com/" + slug + "/releases/latest", m, custom_mirror);
+    auto r = gugu_http::get_string(rel_url, opts);
+    if (!r.ok()) continue;
+    // Extract tag from final_url or HTML `/releases/tag/<TAG>` link
+    std::regex tag_re("/" + slug + "/releases/tag/([^\"'?#&<>/\\s]+)");
+    std::smatch sm;
+    if (std::regex_search(r.final_url, sm, tag_re) || std::regex_search(r.body, sm, tag_re)) {
+      tag = sm[1].str();
+      break;
+    }
+  }
+  if (tag.empty()) return false;
+
+  for (gugu_http::MirrorMode m : order) {
+    const std::string ea_url = gugu_http::apply_mirror(
+        "https://github.com/" + slug + "/releases/expanded_assets/" + tag, m, custom_mirror);
+    auto r = gugu_http::get_string(ea_url, opts);
+    if (!r.ok()) continue;
+    std::regex asset_re("href=\"(/" + slug + "/releases/download/[^\"]+)\"");
+    std::set<std::string> seen;
+    auto it = std::sregex_iterator(r.body.begin(), r.body.end(), asset_re);
+    auto end = std::sregex_iterator();
+    for (; it != end; ++it) {
+      std::string rel_path = (*it)[1].str();
+      if (!seen.insert(rel_path).second) continue;
+      ReleaseAsset a;
+      auto sl = rel_path.find_last_of('/');
+      a.name = (sl == std::string::npos) ? rel_path : rel_path.substr(sl + 1);
+      a.download_url =
+          gugu_http::apply_mirror("https://github.com" + rel_path, mirror, custom_mirror);
+      out->assets.push_back(std::move(a));
+    }
+    if (!out->assets.empty()) {
+      out->tag_name = tag;
+      out->release_name = tag;
+      out->ok = true;
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 const std::vector<RepoCatalogEntry>& repo_catalog() {
@@ -261,6 +397,11 @@ ReleaseInfo fetch_latest_release(RepoId repo, gugu_http::MirrorMode mirror,
     r = gugu_http::get_string(fb_url, opts);
   }
   if (!r.ok()) {
+    // Fallback when api.github.com is rate-limited (403) or blocked/flaky on mainland Wi-Fi:
+    // fetch /releases/latest + /releases/expanded_assets/<tag> via selected mirror (zero API limit!)
+    if (fetch_release_via_html_mirror(entry.github_slug, mirror, custom_mirror, proxy_url, &info)) {
+      return info;
+    }
     info.error = "GitHub API request failed (HTTP " + std::to_string(r.status_code) + "): " + r.error;
     return info;
   }
@@ -456,11 +597,9 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
       }
       pkg_file = wdir + "/" + chosen->name;
       log_line(req, "Downloading " + chosen->name + " ...");
-      gugu_http::HttpOptions dl_opts;
-      dl_opts.proxy_url = req.proxy_url;
-      auto dl = gugu_http::download_file(chosen->download_url, pkg_file, dl_opts);
-      if (!dl.ok()) {
-        res.message = "Download failed: " + dl.error;
+      std::string dl_err;
+      if (!download_with_failover(req, chosen->download_url, pkg_file, AssetMagic::ZIP, &dl_err)) {
+        res.message = "Download failed: " + dl_err;
         return res;
       }
     } else {
@@ -577,26 +716,26 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
       }
       if (!ksud_asset) ksud_asset = ksud_musl_asset;
 
-      gugu_http::HttpOptions dl_opts;
-      dl_opts.proxy_url = req.proxy_url;
       if (ksud_asset && ko_asset) {
         log_line(req, "Using standalone assets: " + ksud_asset->name + " + " + ko_asset->name);
         ksud_bin = wdir + "/ksud";
         lkm_ko = wdir + "/" + ko_asset->name;
-        auto dl1 = gugu_http::download_file(ksud_asset->download_url, ksud_bin, dl_opts);
-        if (!dl1.ok()) {
-          res.message = "Download ksud failed: " + dl1.error;
+        std::string dl_err;
+        if (!download_with_failover(req, ksud_asset->download_url, ksud_bin, AssetMagic::ELF,
+                                    &dl_err)) {
+          res.message = "Download ksud failed: " + dl_err;
           return res;
         }
         chmod(ksud_bin.c_str(), 0755);
-        auto dl2 = gugu_http::download_file(ko_asset->download_url, lkm_ko, dl_opts);
-        if (!dl2.ok()) {
-          res.message = "Download KMI .ko failed: " + dl2.error;
+        if (!download_with_failover(req, ko_asset->download_url, lkm_ko, AssetMagic::ELF,
+                                    &dl_err)) {
+          res.message = "Download KMI .ko failed: " + dl_err;
           return res;
         }
         if (ksuinit_asset) {
           ksuinit_bin = wdir + "/ksuinit";
-          if (gugu_http::download_file(ksuinit_asset->download_url, ksuinit_bin, dl_opts).ok()) {
+          if (download_with_failover(req, ksuinit_asset->download_url, ksuinit_bin, AssetMagic::ELF,
+                                     &dl_err)) {
             chmod(ksuinit_bin.c_str(), 0755);
           } else {
             ksuinit_bin.clear();
@@ -605,15 +744,19 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
       } else if (apk_asset) {
         pkg_file = wdir + "/" + apk_asset->name;
         log_line(req, "Downloading " + apk_asset->name + " ...");
-        auto dl = gugu_http::download_file(apk_asset->download_url, pkg_file, dl_opts);
-        if (!dl.ok()) {
-          res.message = "Download failed: " + dl.error;
+        std::string dl_err;
+        if (!download_with_failover(req, apk_asset->download_url, pkg_file, AssetMagic::ZIP,
+                                    &dl_err)) {
+          res.message = "Download failed: " + dl_err;
           return res;
         }
         // If release also ships a standalone matching .ko (e.g. KernelSU-Next), grab it as fallback!
         if (ko_asset) {
           lkm_ko = wdir + "/" + ko_asset->name;
-          gugu_http::download_file(ko_asset->download_url, lkm_ko, dl_opts);
+          if (!download_with_failover(req, ko_asset->download_url, lkm_ko, AssetMagic::ELF,
+                                      &dl_err)) {
+            lkm_ko.clear();
+          }
         }
       } else {
         res.message = "No compatible APK or (ksud + " + res.kmi_detected +
@@ -685,8 +828,8 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
       // and legacy KernelSU v1 / KernelSU-Next / BakaSU (--magiskboot) work seamlessly!
       std::string help_out;
       run_cmd("'" + ksud_bin + "' boot-patch --help", &help_out);
-      std::string patch_cmd = "cd '" + pout_dir + "' && '" + ksud_bin + "' boot-patch -b '" +
-                              bak_target + "' -m '" + lkm_ko + "'";
+      std::string patch_cmd = "cd '" + pout_dir + "' && TMPDIR='" + wdir + "' '" + ksud_bin +
+                              "' boot-patch -b '" + bak_target + "' -m '" + lkm_ko + "'";
       if (help_out.find("--magiskboot") != std::string::npos && !mb.empty()) {
         patch_cmd += " --magiskboot '" + mb + "'";
       }
@@ -720,6 +863,8 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
   // Step 3: One-Click AVB Signing (Chained or Non-Chained) & Mandatory Red-State Gate!
   std::string signed_img = wdir + "/" + res.target_partition + "_signed.img";
   std::string signed_vbm = wdir + "/vbmeta_signed.img";
+  std::string migrated_vbs;
+  std::string src_vbs = resolve_part("vbmeta_system");
   if (req.auto_sign) {
     gugu_avb::SignOptions sopts;
     sopts.mode = req.sign_mode;
@@ -727,11 +872,21 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
     sopts.key_pem_path = req.key_pem_path;
     sopts.ref_image_path = bak_target;
     if (!src_vbmeta.empty() && access(bak_vbmeta.c_str(), R_OK) == 0) {
-      // For boot (already chained in stock vbmeta) in chained mode, vbmeta stays untouched unless
-      // user explicitly changes key; for init_boot (inline in stock vbmeta), ALWAYS sync vbmeta!
-      bool need_vbm = (res.target_partition != "boot" && res.target_partition != "recovery") ||
-                      (req.sign_mode == gugu_avb::SignMode::NON_CHAINED);
-      if (need_vbm) {
+      // Only skip rewriting vbmeta if in CHAINED mode AND active vbmeta ALREADY chains
+      // this partition with the matching AOSP testkey; otherwise always sync vbmeta so
+      // stock OEM-keyed boot or inline-hashed init_boot NEVER fails preflight!
+      bool already_chained_aosp = false;
+      if (req.sign_mode == gugu_avb::SignMode::CHAINED && req.key_pem_path.empty()) {
+        auto vinfo = gugu_avb::inspect_image(bak_vbmeta);
+        for (const auto& d : vinfo.descriptors) {
+          if (d.tag == 4 && d.partition_name == res.target_partition &&
+              d.public_key_sha1 == "2597c218aae470a130f61162feaae70afd97f011") {
+            already_chained_aosp = true;
+            break;
+          }
+        }
+      }
+      if (!already_chained_aosp) {
         sopts.vbmeta_in_path = bak_vbmeta;
         sopts.vbmeta_out_path = signed_vbm;
       }
@@ -748,6 +903,21 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
     res.vbmeta_updated = sres.vbmeta_updated;
     if (sres.vbmeta_updated) res.signed_vbmeta_path = signed_vbm;
     log_line(req, sres.message);
+
+    // Handle ZUX A17 / A16-358 layout where vbmeta_system owns init_boot descriptors!
+    if (res.target_partition == "init_boot" && !src_vbs.empty() &&
+        gugu_avb::vbmeta_system_owns_init_boot(src_vbs) && access(bak_vbmeta.c_str(), R_OK) == 0) {
+      std::string out_vbs = wdir + "/vbmeta_system_migrated.img";
+      std::string out_vbm2 = wdir + "/vbmeta_migrated.img";
+      auto mr = gugu_avb::migrate_init_boot_from_vbmeta_system(
+          src_vbs, out_vbs, bak_vbmeta, out_vbm2, signed_img, req.key_pem_path);
+      if (mr.ok) {
+        migrated_vbs = out_vbs;
+        res.signed_vbmeta_path = out_vbm2;
+        res.vbmeta_updated = true;
+        log_line(req, "已自动迁移 A17/358 vbmeta_system 中的 init_boot 描述符 -> vbmeta");
+      }
+    }
   } else {
     res.signed_image_path = patched_raw;
   }
@@ -777,6 +947,10 @@ PatchResult run_patch_and_sign(const PatchRequest& req) {
         res.message = "Failed writing synced vbmeta to " + src_vbmeta;
         return res;
       }
+    }
+    if (!migrated_vbs.empty() && !src_vbs.empty()) {
+      log_line(req, "Flashing migrated vbmeta_system -> " + src_vbs);
+      copy_file(migrated_vbs, src_vbs);
     }
     res.flashed = true;
   } else if (!req.export_dir.empty()) {

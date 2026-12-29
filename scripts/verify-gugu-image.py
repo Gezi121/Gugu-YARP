@@ -77,6 +77,8 @@ def main():
         "vendor/etc/wifi/peach_v2/WCNSS_qcom_cfg.ini",
         "vendor/etc/init/gugu_wifi.rc",
         "system/bin/fox_spu_bringup.sh",
+        "system/bin/fox_crypto_select.sh",
+        "system/bin/fox_spu_check",
     ]
     for rel in required_files:
         p = root / rel

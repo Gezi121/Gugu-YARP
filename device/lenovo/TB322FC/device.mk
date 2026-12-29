@@ -48,6 +48,7 @@ PRODUCT_PACKAGES += \
     gugu_scrcpy_app_process \
     gugu_screencap \
     gugu_input \
+    fox_spu_check \
     wpa_supplicant_recovery \
     wpa_cli_recovery \
     dhcpcd

@@ -38,9 +38,9 @@ def patch_tools_and_additions(repo_root: Path, rec_dir: Path) -> None:
     print("==> Step 1: Install gugu_avb, gugu_patcher, gugu_sn, gugu_edl + GUI2 additions + modern font")
     tools_dst = rec_dir / "gugu_tools"
     tools_dst.mkdir(parents=True, exist_ok=True)
-    for mod in ("gugu_avb", "gugu_patcher", "gugu_sn", "gugu_edl", "gugu_cast_tools"):
+    for mod in ("gugu_avb", "gugu_patcher", "gugu_sn", "gugu_edl", "gugu_cast_tools", "fox_spu_check"):
         copy_tree_clean(repo_root / "tools" / mod, tools_dst / mod)
-    print(f"  [ok]   copied gugu_avb, gugu_patcher, gugu_sn, gugu_edl, gugu_cast_tools -> {tools_dst}")
+    print(f"  [ok]   copied gugu_avb, gugu_patcher, gugu_sn, gugu_edl, gugu_cast_tools, fox_spu_check -> {tools_dst}")
 
     add_root = repo_root / "recovery" / "gui2_additions"
     gui2_dir = rec_dir / "gui2"
@@ -74,8 +74,8 @@ def patch_gui2_android_bp(rec_dir: Path) -> None:
     replace_once(
         bp,
         '    required: ["gui2_fonts"],',
-        '    required: ["gui2_fonts", "gugu_avb", "gugu_patcher", "gugu_sn", "gugu_edl", "gugu_scrcpy_app_process", "gugu_screencap", "gugu_input", "wpa_supplicant_recovery", "wpa_cli_recovery"],',
-        '"wpa_supplicant_recovery"',
+        '    required: ["gui2_fonts", "gugu_avb", "gugu_patcher", "gugu_sn", "gugu_edl", "gugu_scrcpy_app_process", "gugu_screencap", "gugu_input", "fox_spu_check", "wpa_supplicant_recovery", "wpa_cli_recovery"],',
+        '"fox_spu_check"',
         "gui2/Android.bp required gugu & recovery wifi binaries",
     )
     replace_once(
@@ -718,13 +718,13 @@ constexpr const char* kTerminalFontPath = "/res/fonts/DroidSansMono.ttf";
         "gui_shell_base.cpp pure OLED/Porcelain canvas",
     )
 
-    # 3f. bottom_navigation.{h,cpp} — Add About (i) button + crisp cobalt accent on active Home icon
+    # 3f. bottom_navigation.{h,cpp} — Add About (i) button + dynamic active tab color & pill highlight
     replace_once(
         gui2 / "shell" / "bottom_navigation.h",
         "  LOG,\n  POWER,\n};",
-        "  LOG,\n  ABOUT,\n  POWER,\n};",
+        "  LOG,\n  ABOUT,\n  POWER,\n  NONE,\n};",
         "  ABOUT,",
-        "bottom_navigation.h navigation_action::ABOUT",
+        "bottom_navigation.h navigation_action::ABOUT & NONE",
     )
     replace_once(
         gui2 / "shell" / "bottom_navigation.h",
@@ -734,14 +734,61 @@ constexpr const char* kTerminalFontPath = "/res/fonts/DroidSansMono.ttf";
         "bottom_navigation.h about_icon view field",
     )
     replace_once(
+        gui2 / "shell" / "bottom_navigation.h",
+        "void refresh_bottom_navigation(const bottom_navigation_view& view, bool home_active);",
+        "void refresh_bottom_navigation(const bottom_navigation_view& view, bool home_active);\n"
+        "void set_bottom_navigation_active(const bottom_navigation_view& view,\n"
+        "                                  const gui2_core::ui_metrics& metrics,\n"
+        "                                  navigation_action active);",
+        "set_bottom_navigation_active",
+        "bottom_navigation.h set_bottom_navigation_active declaration",
+    )
+    replace_once(
         gui2 / "shell" / "bottom_navigation.cpp",
         "constexpr navigation_action kLogAction = navigation_action::LOG;\n"
         "constexpr navigation_action kPowerAction = navigation_action::POWER;",
         "constexpr navigation_action kLogAction = navigation_action::LOG;\n"
         "constexpr navigation_action kAboutAction = navigation_action::ABOUT;\n"
-        "constexpr navigation_action kPowerAction = navigation_action::POWER;",
-        "kAboutAction",
-        "bottom_navigation.cpp kAboutAction constant",
+        "constexpr navigation_action kPowerAction = navigation_action::POWER;\n\n"
+        "void apply_nav_icon_state(lv_obj_t* icon, const gui2_core::ui_metrics& metrics, bool active) {\n"
+        "  if (icon == nullptr) return;\n"
+        "  if (active) {\n"
+        "    lv_obj_set_style_image_recolor(icon, metrics.accent, LV_PART_MAIN);\n"
+        "    lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, LV_PART_MAIN);\n"
+        "  } else if (metrics.dark) {\n"
+        "    lv_obj_set_style_image_recolor_opa(icon, LV_OPA_TRANSP, LV_PART_MAIN);\n"
+        "  } else {\n"
+        "    lv_obj_set_style_image_recolor(icon, metrics.primary_text, LV_PART_MAIN);\n"
+        "    lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, LV_PART_MAIN);\n"
+        "  }\n"
+        "  lv_obj_t* btn = lv_obj_get_parent(icon);\n"
+        "  if (btn != nullptr) {\n"
+        "    lv_obj_set_style_bg_color(btn, metrics.accent_surface, LV_PART_MAIN);\n"
+        "    lv_obj_set_style_bg_opa(btn, active ? (metrics.dark ? LV_OPA_60 : LV_OPA_80) : LV_OPA_TRANSP,\n"
+        "                            LV_PART_MAIN);\n"
+        "  }\n"
+        "}",
+        "apply_nav_icon_state",
+        "bottom_navigation.cpp kAboutAction & apply_nav_icon_state helper",
+    )
+    replace_once(
+        gui2 / "shell" / "bottom_navigation.cpp",
+        "  if (embedded) {\n"
+        "    lv_obj_set_style_radius(button, 0, LV_PART_MAIN);\n"
+        "    lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, LV_PART_MAIN);\n"
+        "    lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_PRESSED);\n"
+        "    lv_obj_set_style_border_width(button, 0, LV_PART_MAIN);\n"
+        "  }",
+        "  if (embedded) {\n"
+        "    lv_obj_set_style_radius(button, button_height / 2, LV_PART_MAIN);\n"
+        "    lv_obj_set_style_bg_color(button, metrics.accent_surface, LV_PART_MAIN);\n"
+        "    lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, LV_PART_MAIN);\n"
+        "    lv_obj_set_style_bg_color(button, metrics.accent_surface, LV_PART_MAIN | LV_STATE_PRESSED);\n"
+        "    lv_obj_set_style_bg_opa(button, LV_OPA_70, LV_PART_MAIN | LV_STATE_PRESSED);\n"
+        "    lv_obj_set_style_border_width(button, 0, LV_PART_MAIN);\n"
+        "  }",
+        "LV_OPA_70, LV_PART_MAIN | LV_STATE_PRESSED",
+        "bottom_navigation.cpp rounded press & active highlight for dock slots",
     )
     replace_once(
         gui2 / "shell" / "bottom_navigation.cpp",
@@ -793,28 +840,52 @@ constexpr const char* kTerminalFontPath = "/res/fonts/DroidSansMono.ttf";
         "  view.back = back;\n"
         "  view.pill = pill;\n"
         "  view.home_icon = lv_obj_get_child(home, 0);\n"
-        "  if (home_active && view.home_icon != nullptr) {\n"
-        "    lv_obj_set_style_image_recolor(view.home_icon, metrics.accent, LV_PART_MAIN);\n"
-        "    lv_obj_set_style_image_recolor_opa(view.home_icon, LV_OPA_COVER, LV_PART_MAIN);\n"
-        "  }\n"
         "  view.console_icon = console == nullptr ? nullptr : lv_obj_get_child(console, 0);\n"
         "  view.about_icon = lv_obj_get_child(about, 0);\n"
-        "  view.power_icon = lv_obj_get_child(power, 0);",
-        "kGui2IconAbout",
-        "bottom_navigation.cpp About icon & accent active Home",
+        "  view.power_icon = lv_obj_get_child(power, 0);\n"
+        "  apply_nav_icon_state(view.home_icon, metrics, home_active);\n"
+        "  apply_nav_icon_state(view.console_icon, metrics, false);\n"
+        "  apply_nav_icon_state(view.about_icon, metrics, false);\n"
+        "  apply_nav_icon_state(view.power_icon, metrics, false);",
+        "apply_nav_icon_state(view.home_icon",
+        "bottom_navigation.cpp About icon & initial dock highlight",
     )
     replace_once(
         gui2 / "shell" / "bottom_navigation.cpp",
         "  if (view.power_icon != nullptr)\n"
-        "    lv_image_set_src(view.power_icon,",
+        "    lv_image_set_src(view.power_icon,\n"
+        "                     gui2_svg_get_raster(&kGui2IconPower, lv_obj_get_width(view.power_icon),\n"
+        "                                         lv_obj_get_height(view.power_icon)));\n"
+        "}",
         "  if (view.about_icon != nullptr)\n"
         "    lv_image_set_src(view.about_icon,\n"
         "                     gui2_svg_get_raster(&kGui2IconAbout, lv_obj_get_width(view.about_icon),\n"
         "                                         lv_obj_get_height(view.about_icon)));\n"
         "  if (view.power_icon != nullptr)\n"
-        "    lv_image_set_src(view.power_icon,",
-        "if (view.about_icon != nullptr)",
-        "bottom_navigation.cpp refresh about_icon",
+        "    lv_image_set_src(view.power_icon,\n"
+        "                     gui2_svg_get_raster(&kGui2IconPower, lv_obj_get_width(view.power_icon),\n"
+        "                                         lv_obj_get_height(view.power_icon)));\n"
+        "}\n\n"
+        "void set_bottom_navigation_active(const bottom_navigation_view& view,\n"
+        "                                  const gui2_core::ui_metrics& metrics,\n"
+        "                                  navigation_action active) {\n"
+        "  const bool home_active = (active == navigation_action::HOME);\n"
+        "  if (view.home_icon != nullptr) {\n"
+        "    const int w = lv_obj_get_width(view.home_icon);\n"
+        "    const int h = lv_obj_get_height(view.home_icon);\n"
+        "    if (w > 0 && h > 0) {\n"
+        "      lv_image_set_src(\n"
+        "          view.home_icon,\n"
+        "          gui2_svg_get_raster(home_active ? &kGui2IconHomeFilled : &kGui2IconHomeOutlined, w, h));\n"
+        "    }\n"
+        "    apply_nav_icon_state(view.home_icon, metrics, home_active);\n"
+        "  }\n"
+        "  apply_nav_icon_state(view.console_icon, metrics, active == navigation_action::LOG);\n"
+        "  apply_nav_icon_state(view.about_icon, metrics, active == navigation_action::ABOUT);\n"
+        "  apply_nav_icon_state(view.power_icon, metrics, active == navigation_action::POWER);\n"
+        "}",
+        "void set_bottom_navigation_active(",
+        "bottom_navigation.cpp refresh about_icon & set_bottom_navigation_active",
     )
 
     # 3g. splash.cpp — Obsidian Titanium background & cobalt bar
@@ -1755,6 +1826,17 @@ def patch_router_and_state(rec_dir: Path) -> None:
         gui2 / "pages" / "page_state.h",
         "  reboot_page_state reboot;\n};",
         "  reboot_page_state reboot;\n"
+        "  int gugu_avb_tab = 0;\n"
+        "  int gugu_avb_manual_part = 1;\n"
+        "  bool gugu_avb_manual_use_dev_part = false;\n"
+        "  std::string gugu_avb_manual_target_img;\n"
+        "  bool gugu_avb_manual_use_dev_vbmeta = true;\n"
+        "  std::string gugu_avb_manual_vbmeta_img;\n"
+        "  int gugu_avb_manual_scheme = 2;\n"
+        "  std::string gugu_avb_manual_custom_key;\n"
+        "  bool gugu_avb_manual_custom_chained = true;\n"
+        "  bool gugu_avb_manual_custom_disable_verity = false;\n"
+        "  int gugu_avb_pick_mode = 0;\n"
         "  bool gugu_avb_chained = false;\n"
         "  bool gugu_avb_block_unsafe = true;\n"
         "  bool gugu_avb_auto_sign = true;\n"
@@ -1869,7 +1951,7 @@ def patch_i18n(rec_dir: Path) -> None:
             "act_anchor": '      { "Install", "Install Package", "Select a ZIP package and confirm the installation." },\n',
             "act_insert": (
                 '      { "Install", "ZIP / IMG · Pre-Flash Guard", "Select a ZIP or IMG with automatic Locked-BL AVB verification." },\n'
-                '      { "AVB Shield", "Chained & Non-Chained Sign", "Verify critical partitions and sign boot/init_boot/vbmeta." },\n'
+                '      { "AVB Sign Studio", "Sign · Chain / Hash / Custom", "Sign boot/init_boot/vendor_boot/dtbo/rec/vbmeta with live monitor." },\n'
                 '      { "9008 -> ZIP", "EDL Auto-Convert & Flash", "Convert Qualcomm 9008 packages into flashable ZIP or flash directly." },\n'
                 '      { "GitHub Patch", "KSU · SukiSU · BakaSU · AK3", "Pull latest Root/Kernel releases over Wi-Fi and auto AVB-sign." },\n'
                 '      { "SN Rescue", "Y700 SN Backup & Repair", "Inspect devinfo & persist SN, backup with SHA-256, and rescue." },\n'
@@ -1882,7 +1964,7 @@ def patch_i18n(rec_dir: Path) -> None:
                 "Not connected (tap to setup)",
                 "Execution log",
                 "Quick Tools",
-                "AVB Shield & Signer",
+                "AVB Sign Studio",
                 "AVB Signing Mode (Locked BL)",
                 "Non-Chained (vbmeta inline)",
                 "Chained (Chain Descriptor)",
@@ -1939,7 +2021,7 @@ def patch_i18n(rec_dir: Path) -> None:
             "act_anchor": '      { "安装", "安装刷机包", "选择 ZIP 刷机包并确认安装。" },\n',
             "act_insert": (
                 '      { "安装刷入", "ZIP / IMG · 刷前防爆红", "选择卡刷包或分区镜像，自动执行免解 BL 防爆红校验。" },\n'
-                '      { "AVB 签名护盾", "链式 / 非链式 · 免解防爆红", "实时校验关键分区签名，提供链式与非链式一键重签。" },\n'
+                '      { "AVB 签名中心", "自由签名 · 链式 / 非链 / 自定义", "支持全分区自由签名（链式/非链/AOSP/自定义）与实时状态监控。" },\n'
                 '      { "9008 转卡刷", "线刷包自动转 ZIP / 直刷", "解析 rawprogram.xml 自动转卡刷包或免二次空间直刷，保护 SN。" },\n'
                 '      { "GitHub 修补", "KSU · SukiSU · BakaSU · AK3", "联网一键拉取最新 Root / 内核自动修补并完成 AVB 签名。" },\n'
                 '      { "序列号自救", "Y700 序列号检测与修复", "检测 devinfo 与 persist 序列号，SHA-256 备份与原地自救。" },\n'
@@ -1952,7 +2034,7 @@ def patch_i18n(rec_dir: Path) -> None:
                 "未连接（点击配置 Wi-Fi）",
                 "运行日志",
                 "快捷工具",
-                "AVB 签名与防爆红",
+                "AVB 签名中心",
                 "AVB 签名模式（Y700 四代免解 BL）",
                 "非链式签名（同步 vbmeta）",
                 "链式签名（独立 Chain 分区）",
@@ -2009,7 +2091,7 @@ def patch_i18n(rec_dir: Path) -> None:
             "act_anchor": '      { "安裝", "安裝刷機包", "選擇 ZIP 刷機包並確認安裝。" },\n',
             "act_insert": (
                 '      { "安裝刷入", "ZIP / IMG · 刷前防爆紅", "選擇卡刷包或分割區映像，自動執行免解 BL 防爆紅校驗。" },\n'
-                '      { "AVB 簽名護盾", "鏈式 / 非鏈式 · 免解防爆紅", "即時校驗關鍵分割區簽名，提供鏈式與非鏈式一鍵重簽。" },\n'
+                '      { "AVB 簽名中心", "自由簽名 · 鏈式 / 非鏈 / 自訂", "支援全分割區自由簽名（鏈式/非鏈/AOSP/自訂）與即時狀態監控。" },\n'
                 '      { "9008 轉卡刷", "線刷包自動轉 ZIP / 直刷", "解析 rawprogram.xml 自動轉卡刷包或免二次空間直刷，保護 SN。" },\n'
                 '      { "GitHub 修補", "KSU · SukiSU · BakaSU · AK3", "連網一鍵拉取最新 Root / 核心自動修補並完成 AVB 簽名。" },\n'
                 '      { "序號自救", "Y700 序號檢測與修復", "檢測 devinfo 與 persist 序號，SHA-256 備份與原地自救。" },\n'
@@ -2022,7 +2104,7 @@ def patch_i18n(rec_dir: Path) -> None:
                 "未連線（點擊設定 Wi-Fi）",
                 "執行日誌",
                 "快捷工具",
-                "AVB 簽名與防爆紅",
+                "AVB 簽名中心",
                 "AVB 簽名模式（Y700 四代免解 BL）",
                 "非鏈式簽名（同步 vbmeta）",
                 "鏈式簽名（獨立 Chain 分割區）",
@@ -2079,7 +2161,7 @@ def patch_i18n(rec_dir: Path) -> None:
             "act_anchor": '      { "Установка", "Установить пакет", "Выберите ZIP-пакет и подтвердите установку." },\n',
             "act_insert": (
                 '      { "Установка", "ZIP / IMG · Защита AVB", "Установка ZIP/IMG с автоматической проверкой AVB перед прошивкой." },\n'
-                '      { "AVB Защита", "Chain / Non-Chain подпись", "Проверка разделов и подпись boot/init_boot/vbmeta." },\n'
+                '      { "Центр AVB", "Подпись · Chain / Hash / Свой", "Подпись разделов (Chain/Non-Chain/AOSP/Свой) и мониторинг AVB." },\n'
                 '      { "9008 -> ZIP", "Конвертер и прошивка EDL", "Преобразование 9008-прошивки в ZIP для Recovery или прямая прошивка." },\n'
                 '      { "GitHub Патч", "KSU · SukiSU · BakaSU · AK3", "Онлайн-загрузка Root/Ядра по Wi-Fi с автоподписью AVB." },\n'
                 '      { "SN Спасение", "Бэкап и ремонт SN Y700", "Проверка devinfo/persist SN, бэкап SHA-256 и восстановление." },\n'
@@ -2092,7 +2174,7 @@ def patch_i18n(rec_dir: Path) -> None:
                 "Нет подключения (нажмите для Wi-Fi)",
                 "Журнал выполнения",
                 "Быстрые инструменты",
-                "AVB Защита и подпись",
+                "Центр AVB",
                 "Режим подписи AVB (Locked BL)",
                 "Non-Chained (в vbmeta)",
                 "Chained (Chain-дескриптор)",
@@ -2324,6 +2406,21 @@ def patch_wifi_backend(rec_dir: Path) -> None:
     )
 
 
+    # 9b. Ensure real DRM blanking works on TB322FC (aw99706a ignores brightness=0 without DRM blank)
+    sb = rec_dir / "gui2" / "backend" / "twrp_screen_backend.cpp"
+    replace_once(
+        sb,
+        '#include "twrp_screen_backend.h"',
+        '#include "twrp_screen_backend.h"\n\n'
+        '// TB322FC msm_drm (I2C aw99706a) ignores sysfs brightness=0; require atomic DRM gr_fb_blank.\n'
+        '#ifdef TW_NO_SCREEN_BLANK\n'
+        '#undef TW_NO_SCREEN_BLANK\n'
+        '#endif',
+        "#undef TW_NO_SCREEN_BLANK",
+        "twrp_screen_backend.cpp enable atomic DRM screen blanking for aw99706a",
+    )
+
+
 def patch_gui2_cpp(rec_dir: Path) -> None:
     print("==> Step 10: Wire 5 Gugu-YARP pages, Pre-Flash AVB Guard, Reboot Check & Quick Wi-Fi into gui2.cpp")
     g2 = rec_dir / "gui2" / "gui2.cpp"
@@ -2390,10 +2487,13 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
     page_state.install_repack = false;
     page_state.gugu_patch_picking_img = false;
     page_state.gugu_edl_picking_pkg = false;
+    page_state.gugu_avb_pick_mode = 0;
     navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
     return;
   }
   if (definition->id == action_id::GUGU_AVB) {
+    page_state.gugu_avb_tab = 0;
+    page_state.gugu_avb_pick_mode = 0;
     gugu_svc.start_refresh_avb_async(false);
     navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::PUSH);
     return;
@@ -2506,6 +2606,40 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
         '    navigate_to(page_kind::GENERAL_SETTINGS, nullptr, page_transition::REPLACE);',
         'strcmp(item.key, "tw_gugu_top_back_btn") == 0',
         "gui2.cpp live-refresh when toggling top-left Back button",
+    )
+    replace_once(
+        g2,
+        "  home_page_active = is_home;\n"
+        "  home_navigation_active = true;\n"
+        "  const bool keeps_navigation = page_keeps_navigation(page);\n"
+        "  if (navigation_view.root != nullptr) {\n"
+        "    if (keeps_navigation)\n"
+        "      lv_obj_set_hidden(navigation_view.root, false);\n"
+        "    else\n"
+        "      lv_obj_set_hidden(navigation_view.root, true);\n"
+        "  }",
+        "  home_page_active = is_home;\n"
+        "  home_navigation_active = is_home;\n"
+        "  const bool keeps_navigation = page_keeps_navigation(page);\n"
+        "  auto active_nav = gui2_shell::navigation_action::NONE;\n"
+        "  if (is_home || page == page_kind::HOME || page == page_kind::FASTBOOTD)\n"
+        "    active_nav = gui2_shell::navigation_action::HOME;\n"
+        "  else if (page == page_kind::CONSOLE)\n"
+        "    active_nav = gui2_shell::navigation_action::LOG;\n"
+        "  else if (page == page_kind::GUGU_ABOUT)\n"
+        "    active_nav = gui2_shell::navigation_action::ABOUT;\n"
+        "  else if (page == page_kind::REBOOT)\n"
+        "    active_nav = gui2_shell::navigation_action::POWER;\n"
+        "  if (navigation_view.root != nullptr) {\n"
+        "    if (keeps_navigation) {\n"
+        "      lv_obj_set_hidden(navigation_view.root, false);\n"
+        "      gui2_shell::set_bottom_navigation_active(navigation_view, ui, active_nav);\n"
+        "    } else {\n"
+        "      lv_obj_set_hidden(navigation_view.root, true);\n"
+        "    }\n"
+        "  }",
+        "set_bottom_navigation_active(navigation_view, ui, active_nav)",
+        "gui2.cpp dynamically update bottom dock active tab highlight on every page navigation",
     )
     replace_once(
         g2,
@@ -2737,6 +2871,9 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
     gugu_page_impls = """
 // ---- Gugu-YARP Pages (AVB, 9008->ZIP, GitHub Patcher, Y700 SN Rescue, Modules) ----
 static constexpr int kGuguModeValues[2] = {0, 1};
+static constexpr int kGuguAvbTabValues[2] = {0, 1};
+static constexpr int kGuguAvbPartValues[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+static constexpr int kGuguAvbSchemeValues[4] = {0, 1, 2, 3};
 static constexpr int kGuguMirrorValues[3] = {0, 1, 2};
 static constexpr int kGuguSnEditionValues[2] = {0, 1};
 static constexpr int kGuguSnGenModeValues[2] = {0, 1};
@@ -2745,6 +2882,7 @@ static constexpr int kGuguPackPresetValues[4] = {0, 1, 2, 3};
 
 static void home_hero_avb_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  page_state.gugu_avb_tab = 1;  // Hero live status pill jumps directly to 实时状态 folder
   gugu_svc.start_refresh_avb_async(false);
   navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::PUSH);
 }
@@ -2773,6 +2911,140 @@ static void home_about_cb(lv_event_t* event) {
 static void home_battery_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
   navigate_to(page_kind::GUGU_BATTERY, nullptr, page_transition::PUSH);
+}
+
+static void gugu_avb_tab_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  const auto* val = static_cast<const int*>(lv_event_get_user_data(event));
+  if (val == nullptr) return;
+  page_state.gugu_avb_tab = (*val == 1) ? 1 : 0;
+  if (page_state.gugu_avb_tab == 1 && !gugu_svc.avb_loaded()) {
+    gugu_svc.start_refresh_avb_async(false);
+  }
+  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
+}
+
+static void gugu_avb_manual_part_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  const auto* val = static_cast<const int*>(lv_event_get_user_data(event));
+  if (val == nullptr) return;
+  page_state.gugu_avb_manual_part = *val;
+  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
+}
+
+static void gugu_avb_manual_use_dev_part_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
+  lv_obj_t* t = static_cast<lv_obj_t*>(lv_event_get_target(event));
+  page_state.gugu_avb_manual_use_dev_part = t != nullptr && lv_obj_has_state(t, LV_STATE_CHECKED);
+  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
+}
+
+static void gugu_avb_manual_pick_target_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  page_state.gugu_avb_pick_mode = 1;
+  page_state.gugu_patch_picking_img = false;
+  page_state.gugu_edl_picking_pkg = false;
+  page_state.install_repack = false;
+  navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
+}
+
+static void gugu_avb_manual_use_dev_vbm_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
+  lv_obj_t* t = static_cast<lv_obj_t*>(lv_event_get_target(event));
+  page_state.gugu_avb_manual_use_dev_vbmeta = t != nullptr && lv_obj_has_state(t, LV_STATE_CHECKED);
+  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
+}
+
+static void gugu_avb_manual_pick_vbm_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  page_state.gugu_avb_pick_mode = 2;
+  page_state.gugu_patch_picking_img = false;
+  page_state.gugu_edl_picking_pkg = false;
+  page_state.install_repack = false;
+  navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
+}
+
+static void gugu_avb_manual_scheme_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  const auto* val = static_cast<const int*>(lv_event_get_user_data(event));
+  if (val == nullptr) return;
+  page_state.gugu_avb_manual_scheme = *val;
+  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
+}
+
+static void gugu_avb_manual_pick_key_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  page_state.gugu_avb_pick_mode = 3;
+  page_state.gugu_patch_picking_img = false;
+  page_state.gugu_edl_picking_pkg = false;
+  page_state.install_repack = false;
+  navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
+}
+
+static void gugu_avb_manual_custom_chain_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  const auto* val = static_cast<const int*>(lv_event_get_user_data(event));
+  if (val == nullptr) return;
+  page_state.gugu_avb_manual_custom_chained = (*val == 1);
+  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
+}
+
+static void gugu_avb_manual_custom_flags_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
+  lv_obj_t* t = static_cast<lv_obj_t*>(lv_event_get_target(event));
+  page_state.gugu_avb_manual_custom_disable_verity =
+      t != nullptr && lv_obj_has_state(t, LV_STATE_CHECKED);
+}
+
+static gui2_backend::gugu_manual_avb_request make_manual_avb_req(bool flash) {
+  gui2_backend::gugu_manual_avb_request req;
+  req.part_idx = page_state.gugu_avb_manual_part;
+  req.use_device_part = page_state.gugu_avb_manual_use_dev_part;
+  req.target_img_path = page_state.gugu_avb_manual_target_img;
+  req.use_device_vbmeta = page_state.gugu_avb_manual_use_dev_vbmeta;
+  req.vbmeta_img_path = page_state.gugu_avb_manual_vbmeta_img;
+  req.scheme = page_state.gugu_avb_manual_scheme;
+  req.custom_key_pem = page_state.gugu_avb_manual_custom_key;
+  req.custom_chained = page_state.gugu_avb_manual_custom_chained;
+  req.custom_disable_verity = page_state.gugu_avb_manual_custom_disable_verity;
+  req.flash_to_device = flash;
+  return req;
+}
+
+static void gugu_avb_manual_export_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  gugu_svc.start_manual_avb_sign(make_manual_avb_req(false));
+  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
+}
+
+static void gugu_avb_manual_flash_confirmed_cb(lv_event_t*) {
+  gugu_svc.start_flash_last_signed();
+  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
+}
+
+static void gugu_avb_manual_flash_cb(lv_event_t* event) {
+  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
+  const auto art = gugu_svc.last_signed_artifact();
+  if (!art.valid) return;
+  static std::string flash_body;
+  static std::string flash_note;
+  std::string target_desc = art.partition + art.slot;
+  if (!art.signed_vbmeta_path.empty()) target_desc += " + vbmeta" + art.slot;
+  if (!art.migrated_vbs_path.empty()) target_desc += " + vbmeta_system" + art.slot;
+  flash_body = "即将直接刷入本机分区：" + target_desc + "\\n签名模式：" + art.scheme_desc +
+               " · " + art.verify_detail + "\\n请核对分区与模式，5 秒倒计时结束后才可解锁确认！";
+  flash_note = "已保存副本目录：" + art.out_dir;
+  gui2_pages::gugu_danger_confirm_options dopts;
+  dopts.metrics = &ui;
+  dopts.title = "高危操作确认：直接刷入已签名镜像";
+  dopts.body = flash_body.c_str();
+  dopts.backup_note = flash_note.c_str();
+  dopts.cancel_text = "取消";
+  dopts.confirm_text = "确认刷入本机";
+  dopts.countdown_seconds = 5;
+  dopts.confirm_callback = gugu_avb_manual_flash_confirmed_cb;
+  dopts.press_guard_callback = press_cancel_guard_cb;
+  gui2_pages::show_gugu_danger_confirm(dopts);
 }
 
 static void gugu_avb_mode_cb(lv_event_t* event) {
@@ -2818,20 +3090,60 @@ static void gugu_avb_sign_part_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
   const auto* idx = static_cast<const int*>(lv_event_get_user_data(event));
   if (idx == nullptr || *idx < 0) return;
-  gugu_svc.start_sign_partition(static_cast<size_t>(*idx), page_state.gugu_avb_chained);
+  // NEVER instant-flash on partition card tap! Safely jump to 分区签名 with that partition
+  // pre-selected in AOSP Standard (topology-safe) mode, requiring export + 5s confirm to flash.
+  // kAvbParts order: 0=vbmeta, 1=boot, 2=init_boot, 3=vendor_boot, 4=dtbo, 5=recovery, 6=vbmeta_system
+  static constexpr int kRowToManualPart[7] = {5, 0, 1, 2, 3, 4, 6};
+  page_state.gugu_avb_manual_part = (*idx < 7) ? kRowToManualPart[*idx] : 1;
+  page_state.gugu_avb_manual_use_dev_part = true;
+  page_state.gugu_avb_manual_use_dev_vbmeta = true;
+  page_state.gugu_avb_manual_scheme = 2;  // AOSP 标准（自动严格保链/非链拓扑）
+  page_state.gugu_avb_tab = 0;
+  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
+}
+
+static void gugu_avb_sign_all_confirmed_cb(lv_event_t*) {
+  gugu_svc.start_resign_all_risky(page_state.gugu_avb_chained);
   navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
 }
 
 static void gugu_avb_sign_all_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
-  gugu_svc.start_resign_all_risky(page_state.gugu_avb_chained);
+  gui2_pages::gugu_danger_confirm_options dopts;
+  dopts.metrics = &ui;
+  dopts.title = "高危操作确认：一键修复异常分区";
+  dopts.body =
+      "仅对当前校验异常的分区按本机原有 AVB 拓扑（boot/recovery 链式、init_boot/vendor_boot/dtbo 非链）重新签名并校验回读。\\n"
+      "已显示 SAFE 的正常分区不会改动，请确认 5 秒倒计时后执行！";
+  dopts.backup_note = "安全拦截：严禁破坏现有链式槽位或新增 >3 槽位，确保免解 BL 不爆红";
+  dopts.cancel_text = "取消";
+  dopts.confirm_text = "确认修复异常分区";
+  dopts.countdown_seconds = 5;
+  dopts.confirm_callback = gugu_avb_sign_all_confirmed_cb;
+  dopts.press_guard_callback = press_cancel_guard_cb;
+  gui2_pages::show_gugu_danger_confirm(dopts);
+}
+
+static void gugu_avb_migrate_a17_confirmed_cb(lv_event_t*) {
+  gugu_svc.start_migrate_a17_vbmeta();
   navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
 }
 
 static void gugu_avb_migrate_a17_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
-  gugu_svc.start_migrate_a17_vbmeta();
-  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
+  gui2_pages::gugu_danger_confirm_options dopts;
+  dopts.metrics = &ui;
+  dopts.title = "高危操作确认：A17/358 迁移 init_boot";
+  dopts.body =
+      "仅适用于 ZUX A17 / A16-358 且已刷回旧版兼容 ABL 的设备。\\n"
+      "将剥离 vbmeta_system 中的 init_boot 描述符并迁入 vbmeta。请确认 5 秒后执行！";
+  dopts.backup_note = "非 A17/358 布局请勿点击，以免无谓改动 vbmeta_system";
+  dopts.cancel_text = "取消";
+  dopts.confirm_text = "确认执行迁移";
+  dopts.countdown_seconds = 5;
+  dopts.confirm_callback = gugu_avb_migrate_a17_confirmed_cb;
+  dopts.press_guard_callback = press_cancel_guard_cb;
+  gui2_pages::show_gugu_danger_confirm(dopts);
 }
 
 static void gugu_avb_arb_sync_cb(lv_event_t* event) {
@@ -2857,15 +3169,54 @@ static void show_gugu_avb_page(page_transition transition) {
   opt.content = main_content;
   opt.metrics = &ui;
   opt.strings = &strings();
+  opt.active_tab = page_state.gugu_avb_tab;
+  opt.tab_callback = gugu_avb_tab_cb;
+  opt.tab_values = kGuguAvbTabValues;
   opt.slot_label = "拯救者 Y700 四代 (TB322FC) · 槽位 " +
                    std::string(gugu_svc.active_slot_suffix() == "_b" ? "B" : "A");
   opt.key_summary = "内置免解 BL 密钥: AOSP testkey_rsa4096 (SHA1: 2597c218...7011)";
+  opt.manual_part = page_state.gugu_avb_manual_part;
+  opt.manual_use_device_part = page_state.gugu_avb_manual_use_dev_part;
+  opt.manual_target_img = page_state.gugu_avb_manual_target_img;
+  opt.manual_use_device_vbmeta = page_state.gugu_avb_manual_use_dev_vbmeta;
+  opt.manual_vbmeta_img = page_state.gugu_avb_manual_vbmeta_img;
+  opt.manual_scheme = page_state.gugu_avb_manual_scheme;
+  opt.manual_custom_key_pem = page_state.gugu_avb_manual_custom_key;
+  opt.manual_custom_chained = page_state.gugu_avb_manual_custom_chained;
+  opt.manual_custom_disable_verity = page_state.gugu_avb_manual_custom_disable_verity;
+  {
+    const auto art = gugu_svc.last_signed_artifact();
+    opt.has_signed_output = art.valid;
+    if (art.valid) {
+      opt.signed_output_title =
+          "已签就绪：" + art.partition + art.slot +
+          (art.signed_vbmeta_path.empty() ? "" : " + vbmeta" + art.slot) + " (" +
+          art.scheme_desc + ")";
+      opt.signed_output_detail =
+          "校验结果：" + art.verify_detail + "\\n输出目录：" + art.out_dir;
+    }
+  }
+  opt.manual_part_callback = gugu_avb_manual_part_cb;
+  opt.manual_part_values = kGuguAvbPartValues;
+  opt.manual_use_device_part_callback = gugu_avb_manual_use_dev_part_cb;
+  opt.manual_pick_target_callback = gugu_avb_manual_pick_target_cb;
+  opt.manual_use_device_vbmeta_callback = gugu_avb_manual_use_dev_vbm_cb;
+  opt.manual_pick_vbmeta_callback = gugu_avb_manual_pick_vbm_cb;
+  opt.manual_scheme_callback = gugu_avb_manual_scheme_cb;
+  opt.manual_scheme_values = kGuguAvbSchemeValues;
+  opt.manual_pick_key_callback = gugu_avb_manual_pick_key_cb;
+  opt.manual_custom_chain_callback = gugu_avb_manual_custom_chain_cb;
+  opt.manual_custom_chain_values = kGuguModeValues;
+  opt.manual_custom_flags_callback = gugu_avb_manual_custom_flags_cb;
+  opt.manual_export_callback = gugu_avb_manual_export_cb;
+  opt.manual_flash_callback = gugu_avb_manual_flash_cb;
   opt.chained_mode = page_state.gugu_avb_chained;
   opt.block_unsafe = page_state.gugu_avb_block_unsafe;
   opt.auto_sign_on_flash = page_state.gugu_avb_auto_sign;
-  opt.busy = gugu_svc.is_busy() || (!gugu_svc.avb_loaded() && gugu_svc.is_bg_busy());
+  opt.busy = gugu_svc.is_busy() ||
+             (page_state.gugu_avb_tab == 1 && !gugu_svc.avb_loaded() && gugu_svc.is_bg_busy());
   opt.status_banner = gugu_svc.avb_banner(&err);
-  if (opt.status_banner.empty() && !gugu_svc.avb_loaded()) {
+  if (opt.status_banner.empty() && page_state.gugu_avb_tab == 1 && !gugu_svc.avb_loaded()) {
     opt.status_banner = "正在后台校验当前槽位 7 个关键分区 AVB 签名...";
     err = false;
   }
@@ -3459,7 +3810,7 @@ static void show_home_page(page_transition transition) {
         'static const gui2_backend::file_filter install_filter{\n'
         '  ".zip;.ozip;.ZIP;.OZIP;.img;.IMG", "Magisk-;Magisk.apk;app-release.apk;app-debug.apk" };',
         'static const gui2_backend::file_filter install_filter{\n'
-        '  ".zip;.ozip;.ZIP;.OZIP;.img;.IMG;.xml;.XML;.7z;.7Z;.tgz;.TGZ;.gz;.GZ;.tar;.TAR;.rar;.RAR",\n'
+        '  ".zip;.ozip;.ZIP;.OZIP;.img;.IMG;.pem;.PEM;.xml;.XML;.7z;.7Z;.tgz;.TGZ;.gz;.GZ;.tar;.TAR;.rar;.RAR",\n'
         '  "Magisk-;Magisk.apk;app-release.apk;app-debug.apk;rawprogram" };',
         ";.7z;.7Z",
         "gui2.cpp install_filter include 9008 rawprogram.xml and unextracted archives",
@@ -3470,6 +3821,21 @@ static void show_home_page(page_transition transition) {
         '  page_state.install_selection = file_manager_join(folder, name);',
         'static void select_install_file(const std::string& folder, const std::string& name) {\n'
         '  const std::string picked_path = file_manager_join(folder, name);\n'
+        '  if (page_state.gugu_avb_pick_mode != 0) {\n'
+        '    const int mode = page_state.gugu_avb_pick_mode;\n'
+        '    page_state.gugu_avb_pick_mode = 0;\n'
+        '    if (mode == 1) {\n'
+        '      page_state.gugu_avb_manual_use_dev_part = false;\n'
+        '      page_state.gugu_avb_manual_target_img = picked_path;\n'
+        '    } else if (mode == 2) {\n'
+        '      page_state.gugu_avb_manual_use_dev_vbmeta = false;\n'
+        '      page_state.gugu_avb_manual_vbmeta_img = picked_path;\n'
+        '    } else if (mode == 3) {\n'
+        '      page_state.gugu_avb_manual_custom_key = picked_path;\n'
+        '    }\n'
+        '    navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::POP);\n'
+        '    return;\n'
+        '  }\n'
         '  if (page_state.gugu_patch_picking_img) {\n'
         '    page_state.gugu_patch_picking_img = false;\n'
         '    page_state.gugu_patch_source_mode = 1;\n'
@@ -3655,17 +4021,28 @@ def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None
         "    SetCryptoState();",
         "  if (TWPartition* data = FindPartitionByPath(\"/data\");\n"
         "    data && data->is_encrypted_ && !data->is_decrypted_) {\n"
-        "    // Gugu-YARP V4.1 zero-restart SPU sync: wait for fox_spu_bringup.sh to publish\n"
-        "    // KeyMint/Gatekeeper/Weaver before Pass 1 decrypt so /data unlocks in ~3s without restarting!\n"
+        "    // Gugu-YARP V4.1 zero-restart SPU sync: wait up to 90s for fox_spu_bringup.sh +\n"
+        "    // fox_crypto_select.sh + fox_spu_check to publish all 7 AIDL Binder services.\n"
         "    if (access(\"/system/bin/fox_spu_bringup.sh\", F_OK) == 0 &&\n"
         "        android::base::GetProperty(\"twrp.spu.ready\", \"\") != \"true\") {\n"
+        "      if (android::base::GetProperty(\"init.svc.fox_spu_bringup\", \"\") != \"running\") {\n"
+        "        android::base::SetProperty(\"twrp.spu.failed\", \"false\");\n"
+        "        android::base::SetProperty(\"twrp.spu.requested\", \"0\");\n"
+        "      }\n"
         "      android::base::SetProperty(\"twrp.storage.ready\", \"1\");\n"
         "      android::base::SetProperty(\"twrp.spu.requested\", \"1\");\n"
-        "      for (int waited_ms = 0; waited_ms < 25000; waited_ms += 100) {\n"
+        "      bool spu_done = false;\n"
+        "      for (int waited_ms = 0; waited_ms < 90000; waited_ms += 100) {\n"
         "        if (android::base::GetProperty(\"twrp.spu.ready\", \"\") == \"true\" ||\n"
-        "            android::base::GetProperty(\"twrp.spu.failed\", \"\") == \"true\")\n"
+        "            android::base::GetProperty(\"twrp.spu.failed\", \"\") == \"true\") {\n"
+        "          spu_done = true;\n"
         "          break;\n"
+        "        }\n"
         "        usleep(100000);\n"
+        "      }\n"
+        "      if (!spu_done) {\n"
+        "        android::base::SetProperty(\"twrp.decrypt.reason\",\n"
+        "            \"SPU 安全服务等待超时（90s），请查看 /tmp/fox_spu.log\");\n"
         "      }\n"
         "    }\n"
         "    SetCryptoState();",

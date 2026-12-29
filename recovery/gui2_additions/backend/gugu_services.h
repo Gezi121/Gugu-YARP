@@ -33,6 +33,31 @@ struct gugu_home_status {
   std::string kmi = "android15-6.6";
 };
 
+struct gugu_manual_avb_request {
+  int part_idx = 1;  // 0=boot..7=vbmeta_vendor
+  bool use_device_part = false;
+  std::string target_img_path;
+  bool use_device_vbmeta = true;
+  std::string vbmeta_img_path;
+  int scheme = 2;  // 0=链式, 1=非链, 2=AOSP标准, 3=自定义
+  std::string custom_key_pem;
+  bool custom_chained = true;
+  bool custom_disable_verity = false;
+  bool flash_to_device = false;
+};
+
+struct gugu_signed_artifact {
+  bool valid = false;
+  std::string partition;
+  std::string slot;
+  std::string scheme_desc;
+  std::string verify_detail;
+  std::string out_dir;
+  std::string signed_part_path;
+  std::string signed_vbmeta_path;
+  std::string migrated_vbs_path;
+};
+
 class gugu_services {
  public:
   gugu_services();
@@ -62,6 +87,9 @@ class gugu_services {
   void start_refresh_avb_async(bool force = true);
   bool avb_loaded() const;
   void start_sign_partition(size_t index, bool chained_mode);
+  void start_manual_avb_sign(const gugu_manual_avb_request& req);
+  void start_flash_last_signed();
+  gugu_signed_artifact last_signed_artifact() const;
   void start_resign_all_risky(bool chained_mode);
   void start_migrate_a17_vbmeta();
   void start_arb_sync_resign();
@@ -160,6 +188,7 @@ class gugu_services {
   bool avb_abl_compatible_ = true;
   std::string avb_arb_summary_;
   bool avb_a17_layout_ = false;
+  gugu_signed_artifact last_signed_;
 
   std::vector<gui2_pages::gugu_patch_repo_row> patch_repos_;
   std::string patch_status_;

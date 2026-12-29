@@ -21,10 +21,7 @@
 /devinfo        emmc    /dev/block/bootdevice/by-name/devinfo                               flags=display="devinfo (SN)";backup=1;flashimg=1
 
 # Persistent Firmware & Properties
-# /firmware is mounted by init with the right uid/fmask; mounttodecrypt makes
-# TWRP mount it with the same options before a manual Decrypt, if init's mount
-# is missing. Keep /persist out of this file: init and fox_spu_bringup own it.
-/firmware       vfat    /dev/block/bootdevice/by-name/modem                                 flags=slotselect;display="firmware";mounttodecrypt;fsflags="ro,shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337,context=u:object_r:firmware_file:s0"
+# /firmware and /persist are owned by init and the SPU preparation script.
 
 # Modem partitions
 /modem          emmc    /dev/block/bootdevice/by-name/modem                                 flags=slotselect;backup=1;display="modem"

@@ -98,6 +98,7 @@ struct SignOptions {
   int flags_override = -1;             // -1 = keep/0, 0 = enforcing, 2 = disable verification
   int64_t rollback_index_override = -1; // -1 = preserve max(src,ref); >=0 = experimental ARB align
   bool keep_existing_props = true;
+  bool allow_unsafe_topology_change = false; // false = enforce TB322FC safe chain/hash topology
 };
 
 struct SignResult {

@@ -1187,12 +1187,45 @@ SignResult sign_image(const std::string& src_path, const std::string& dst_path,
 
     uint32_t used_locs_max = 0;
     uint32_t existing_chain_loc = 0;
+    bool had_chain_desc = false;
+    bool had_hash_desc = false;
     std::set<uint32_t> used_locs;
     for (const auto& d : vbm.descriptors) {
       if (d.tag == 4) {
         used_locs.insert(d.rollback_index_location);
         used_locs_max = std::max(used_locs_max, d.rollback_index_location);
-        if (d.partition_name == part) existing_chain_loc = d.rollback_index_location;
+        if (d.partition_name == part) {
+          existing_chain_loc = d.rollback_index_location;
+          had_chain_desc = true;
+        }
+      } else if (d.tag == 2 && d.partition_name == part) {
+        had_hash_desc = true;
+      }
+    }
+
+    // Hard TB322FC Locked-BL Red-State Protection:
+    // 1) Never downgrade an existing chained partition (boot loc=3 / recovery loc=1 / vbmeta_system loc=2)
+    //    into an inline Hash descriptor inside vbmeta — breaks ABL rollback slot topology!
+    // 2) Never allocate a brand-new ChainPartitionDescriptor at rollback_index_location > 3
+    //    (e.g. turning init_boot / vendor_boot / dtbo into loc=4/5/6) — overflows QCOM SM8750 ABL
+    //    rollback slots (0..3) and triggers immediate Red State!
+    if (!opts.allow_unsafe_topology_change) {
+      if (had_chain_desc && opts.mode == SignMode::NON_CHAINED) {
+        res.message = "安全拦截：" + part + " 在当前 vbmeta 中是链式分区 (loc=" +
+                      std::to_string(existing_chain_loc) +
+                      ")，严禁改为非链式（免解 BL 必爆红）！请改用「AOSP 标准」或「链式签名」";
+        return res;
+      }
+      if (!had_chain_desc && opts.mode == SignMode::CHAINED) {
+        uint32_t next_loc = std::max<uint32_t>(1, used_locs_max + 1);
+        while (used_locs.count(next_loc)) ++next_loc;
+        if (next_loc > 3 || had_hash_desc) {
+          res.message = "安全拦截：" + part +
+                        " 在当前 vbmeta 中为内联哈希分区，且 Y700 四代 ABL 仅支持 0~3 号链式回滚槽位（已占满 1=recovery, 2=vbmeta_system, 3=boot），新增 loc=" +
+                        std::to_string(next_loc) +
+                        " 会导致免解 BL 必爆红！请改用「非链签名」或「AOSP 标准」";
+          return res;
+        }
       }
     }
 

@@ -13,7 +13,7 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `4c3bcd7ff5cdbd11f48c14c6e4b6287a160d1aef9b49ea45e1523bbe88d7c690` |
+| **SHA-256** | `ef53a2afc6cf309a10a67b4189099f2707906e793cfb3da5ed4776c123fe01e5` |
 | **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 57,607,988 B / 54.94 MiB`) |
 | **Ramdisk 压缩** | LZ4（共计 `968` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
@@ -112,7 +112,10 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5761433
 | 验收项 | 实测结果 | 实测关键数据 / 修复要点 |
 | :--- | :---: | :--- |
 | **锁 BL 绿锁直启 & 双内核兼容** | **PASS** | `recovery_a` 与现行 `vbmeta_a` 链式公钥精确匹配（`loc=1, key=2597c218`），全分区 SHA-256 回读一致；消除 `init.recovery.qcom.rc` `on fs` 同步拉起 ADSP 引发的 **6.6 内核 72 秒卡一屏死锁**（拆分为独立异步服务 `system/bin/gugu_adsp_bringup.sh` 按 `*adsp*` 名称自适应匹配 `remoteproc0/1`），6.6.139 实机 `adsp.mdt` 加载耗时从 `61,661ms` 超时降至 **`2.5ms` / `1.67s` 就绪**，亮屏时间从 `72.75s` 骤降至 **`6.99s`**（提速超 10 倍） |
-| **A17 全自动解密与速度（6.6 & 6.18 双内核）** | **PASS** | 跳过已加载的 `/vendor` 挂载卸载并保护 TEE/SPU 守护进程免误杀（`Killing pid = 0`）；`on fs` 增加 `by-name/{modem,persist,spunvm}` 等待且 `fox_spu_bringup.sh` 严格校验真 `ext4` `/mnt/vendor/persist` 杜绝 `rootfs` 误绑竞态；6.18.70 与 6.6.139 均实测零重启一次解密（`Starting TWRP = 1`，`fox_spu_bringup = 2~3s`，`/sdcard` 完整可读） |
+| **A16 / A17 全量 V4.1 解密引擎（含锁屏密码）** | **PASS** | 完整融合 V4.1 解密底座：新增开源原生 `fox_spu_check`（实查全部 7 个 AIDL Binder 接口）、新增 `fox_crypto_select.sh`（只读挂载活跃槽位 `vendor/build.prop` 严格单选 SPU/TEE Gatekeeper 消除双服务抢占）、修复 `ueventd.rc` `/dev/dma_heap/*` 永久 `0660`、修复 `init.recovery.qcom.rc` `/firmware` 空格挂载语法与严禁 B 槽回退 `modem_a`、`vendor.boot-qti` 留在 `on fs` 消除 `IBootControl` 循环等待、`DecryptData()` 90 秒无死锁等待 + `macchiato -11` 放行；实机 Linux 6.6.139 冷启 **`4s` 内完成 SPU/7-AIDL 就绪**，`gk_spu=running` 单 Gatekeeper，输入锁屏密码零重启一次解开 `/data`（`Starting TWRP = 1`，`Killing pid = 0`） |
+| **物理电源键真息屏 / 唤醒 & 底栏高亮** | **PASS** | 反汇编实机 `msm_drm.ko` 确认 `aw99706a` 驱动忽略 `brightness=0` 仅在 DRM disable 时闭背光；移除 `TW_NO_SCREEN_BLANK` 启用原子 DRM `gr_fb_blank`，实机实测按电源键触发 `aw99706a close backlight, autosuspend 0` (`dpms=Off, bl=0`)，息屏误触保持 `Off`，再次按键恢复 `bl=1000` 并进入「滑动以解锁」；底栏图标按当前页面实时切换高亮胶囊与钴蓝着色 |
+| **AVB 签名中心（双文件夹 + 5 层防爆红死锁）** | **PASS** | 重做为「分区签名 + 实时状态」双文件夹架构，支持 8 大分区、本机/外部镜像与 `vbmeta` 灵活组合、链式 / 非链 / AOSP 标准 / 自定义 4 模式，签后保存至 `/sdcard/Download/gugu/AVB_<分区>_<模式>_<日期>/` 并提供 **5 秒倒计时红感叹号确认直刷**；取消实时状态卡片单点直刷、硬性锁死 TB322FC 拓扑（QEMU ARM64 + Google `avbtool.py` 实测硬拦截 `boot` 链式降非链及 `init_boot` 越界 `loc=4`）、刷前自动备份与刷后逐字节回读校验、防回滚改为只读检测 |
+| **GitHub 在线修补 + 一键 AVB 签名（稳定性加固）** | **PASS** | 修复 `gugu_http.cpp` 半截断流误判成功漏洞，新增字节/EOF 校验、`EINTR`/`SSL_ERROR_WANT_READ` 续读、原子递增 DNS TXID、3 次重试 + 多镜像故障转移 + ELF/ZIP 魔数验真 + `api.github.com` 403/超时免限流 HTML 镜像回退；修复 `gugu_patcher.cpp` 链式 `boot` 公钥不匹配漏同步 `vbmeta` 与 A17/358 `vbmeta_system` 自动迁移 |
 | **纯净无配置首启（中文 + 北京时间）** | **PASS** | 删除 `.twrp_settings` 零配置首启直接呈现 100% 简体中文界面与 24 小时制北京时间（`TAIST-8` UTC+8，`tw_military_time=true`） |
 | **原生 120Hz 高刷与交互流畅度** | **PASS** | `Display Mode 0: 1904 x 3040 @ 120 FPS`，`LV_DEF_REFR_PERIOD = 8`，`twrp.perf.uclamp_min 768`；GitHub 修补页多仓切换 `87~106ms`（含 USB ADB 往返） |
 | **子页面左上角返回按钮 + 实时开关** | **PASS** | 全子页面默认显示圆形 `<` 返回键并实测点击顺滑返回首页；`设置 -> 通用设置 -> 子页面左上角显示返回按钮` 实测实时隐藏/恢复生效 |
@@ -130,7 +133,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5761433
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 4c3bcd7ff5cdbd11f48c14c6e4b6287a160d1aef9b49ea45e1523bbe88d7c690）
+# 1. 核对校验值（应为 ef53a2afc6cf309a10a67b4189099f2707906e793cfb3da5ed4776c123fe01e5）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）

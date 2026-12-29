@@ -22,7 +22,7 @@
 ## 功能介绍
 
 - **Android 16 / 17 多系统解密**：支持 ZUXOS / ColorOS 16 & 17 `/data` 自动解密，失败时在屏幕直接显示中文排查提示。
-- **免解 BL 防爆红签名 (`gugu_avb`)**：刷入前自动校验拦截，支持链式 / 非链式 AVB 签名、ZUX A17 / A16-358 ABL 检测与 `vbmeta_system → vbmeta` 迁移、实验性防回滚分析。
+- **AVB 签名中心 (`gugu_avb`)**：双文件夹架构（「分区签名」+「实时状态」），支持 8 大分区（`boot / init_boot / vendor_boot / dtbo / recovery / vbmeta / vbmeta_system / vbmeta_vendor`）自由选镜像与本机/外部 `vbmeta`，提供链式 / 非链 / AOSP 标准 / 自定义 4 种方案，签后导出至 `/sdcard/Download/gugu/` 并支持 5 秒倒计时安全直刷；内置 5 层免解 BL 防爆红拓扑死锁与自动备份回读校验。
 - **9008 线刷包转卡刷 & 直刷 (`gugu_edl`)**：支持已解压目录与未解压 `.zip / .7z / .tar.gz` 压缩包，硬跳过 `GPT / devinfo / persist / userdata`，直刷默认防覆盖 Rec 并刷后校验卡槽。
 - **独立制作分区卡刷包**：一键制作 `boot`、`init_boot + vbmeta`、完整引导、独立 `recovery` 或自选分区卡刷包，打包前强制 AVB 体检并标红提醒异常。
 - **Peach v2 Wi-Fi + GitHub 一键修补 (`gugu_patcher`)**：内置 Recovery 无线网络，拉取 KernelSU / SukiSU-Nova / BakaSU / KernelSU-Next / AnyKernel3 / APatch，支持本机提取或自选本地 `.img` 修补并自动签名。
@@ -54,14 +54,14 @@
 
 ---
 
-### AVB 防爆红护盾 & 刷前拦截
+### AVB 签名中心 & 刷前防爆红拦截
 
 <div align="center">
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="screenshots/03_avb_guard_dark.png" alt="AVB 签名护盾" width="380" /><br />
-      <b>AVB 签名护盾 · A17/358 迁移 · 防回滚分析</b>
+      <img src="screenshots/03_avb_guard_dark.png" alt="AVB 签名中心" width="380" /><br />
+      <b>AVB 签名中心 · 双文件夹（分区签名 / 实时状态）</b>
     </td>
     <td align="center" width="50%">
       <img src="screenshots/04_preflash_avb_warning.png" alt="刷前防爆红警告" width="380" /><br />
@@ -71,7 +71,7 @@
 </table>
 </div>
 
-- 支持链式 / 非链式 AVB 签名、ZUX A17 / A16-358 ABL 检测与描述符迁移、防回滚索引分析；刷入关键分区前自动体检并可一键自动签名防爆红。
+- 双文件夹架构：「分区签名」支持 8 分区任选、自选镜像与本机/外部 `vbmeta`、链式 / 非链 / AOSP 标准 / 自定义 4 模式，签完输出至 `/sdcard/Download/gugu/` 带日期目录并提供 **5 秒倒计时确认直刷**；「实时状态」实时体检本机全分区并内置硬性拓扑防爆红保护。
 
 ---
 

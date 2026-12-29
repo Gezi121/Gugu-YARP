@@ -119,8 +119,10 @@ TW_FRAMERATE            := 120
 TW_DEFAULT_LANGUAGE     := zh_CN
 TW_MAX_BRIGHTNESS       := 2047
 # NOTE: do NOT set TW_SCREEN_BLANK_ON_BOOT - it drives panel brightness to 0 on
-# startup, which on this device looks exactly like a dead/black recovery while
-# adbd is still alive. TW_NO_SCREEN_BLANK keeps the panel lit during operation.
+# startup before the UI is ready. Do NOT set TW_NO_SCREEN_BLANK either: Lenovo
+# TB322FC's msm_drm dsi_panel_set_backlight (I2C aw99706a) intentionally skips
+# brightness=0, so real atomic DRM blanking (gr_fb_blank) is required for the
+# power button & idle timeout to actually turn off the aw99706a backlight.
 ifeq ($(USE_LANDSCAPE),true)
 	RECOVERY_TOUCHSCREEN_FLIP_Y := true
 	RECOVERY_TOUCHSCREEN_SWAP_XY := true
@@ -174,7 +176,8 @@ TW_EXTRA_LANGUAGES                      := true
 # loader insmods these serially. Everything after it is unrelated to SPU.
 TW_LOAD_VENDOR_MODULES                  := "spcom.ko spss_utils.ko adsp_loader_dlkm.ko stm_st54se_gpio.ko nxp-nci.ko"
 TW_LOAD_VENDOR_MODULES_EXCLUDE_GKI      := true
-TW_NO_SCREEN_BLANK                      := true
+# Real DRM blanking enabled so Power button turns off aw99706a I2C backlight cleanly
+# TW_NO_SCREEN_BLANK                    := true
 TW_USE_SERIALNO_PROPERTY_FOR_DEVICE_ID  := true
 TW_INCLUDE_WIFI                         := true
 TW_HAS_EDL_MODE                         := true

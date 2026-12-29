@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
@@ -87,8 +88,9 @@ std::vector<std::string> collect_nameservers() {
 
 // Minimal RFC 1035 UDP DNS A-record query (works in Android Recovery where bionic netd is absent!).
 bool udp_dns_query_a(const std::string& host, const std::string& server_ip, std::string* ip_out) {
+  static std::atomic<uint16_t> s_txid_seq{1};
+  const uint16_t txid = static_cast<uint16_t>((getpid() ^ 0x5A3C) + s_txid_seq.fetch_add(1));
   std::vector<uint8_t> req;
-  uint16_t txid = static_cast<uint16_t>(getpid() ^ 0x5A3C);
   req.push_back(static_cast<uint8_t>(txid >> 8));
   req.push_back(static_cast<uint8_t>(txid & 0xFF));
   // Flags: RD=1 (0x0100), QDCOUNT=1
@@ -141,6 +143,8 @@ bool udp_dns_query_a(const std::string& host, const std::string& server_ip, std:
   if (n < 12) return false;
   if (resp[0] != static_cast<uint8_t>(txid >> 8) || resp[1] != static_cast<uint8_t>(txid & 0xFF))
     return false;
+  // Require QR=1 (response) and RCODE=0 (NOERROR)
+  if ((resp[2] & 0x80) == 0 || (resp[3] & 0x0F) != 0) return false;
   uint16_t ancount = static_cast<uint16_t>((resp[6] << 8) | resp[7]);
   if (ancount == 0) return false;
 
@@ -242,7 +246,21 @@ struct Transport {
   }
 
   ssize_t read_some(void* buf, size_t len) {
-    return ssl ? SSL_read(ssl, buf, static_cast<int>(len)) : recv(fd, buf, len, 0);
+    for (int retry = 0; retry < 4; ++retry) {
+      if (ssl) {
+        int n = SSL_read(ssl, buf, static_cast<int>(len));
+        if (n > 0) return n;
+        int err = SSL_get_error(ssl, n);
+        if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE) continue;
+        if (err == SSL_ERROR_SYSCALL && errno == EINTR) continue;
+        return n;
+      } else {
+        ssize_t n = recv(fd, buf, len, 0);
+        if (n < 0 && errno == EINTR) continue;
+        return n;
+      }
+    }
+    return -1;
   }
 };
 
@@ -443,8 +461,14 @@ HttpResponse execute_single(const std::string& url, const HttpOptions& opts,
         return resp;
       }
     }
+    if (has_content_length && total_written < content_length) {
+      resp.error = "Truncated download (" + std::to_string(total_written) + "/" +
+                   std::to_string(content_length) + " bytes)";
+      return resp;
+    }
   } else {
     std::string cbuf = leftover;
+    bool got_zero_chunk = false;
     auto fill = [&]() -> bool {
       ssize_t n = tr.read_some(buf, sizeof(buf));
       if (n <= 0) return false;
@@ -462,9 +486,16 @@ HttpResponse execute_single(const std::string& url, const HttpOptions& opts,
       if (semi != std::string::npos) sz_str.resize(semi);
       size_t chunk_sz = static_cast<size_t>(std::strtoull(sz_str.c_str(), nullptr, 16));
       cbuf.erase(0, crlf + 2);
-      if (chunk_sz == 0) break;
+      if (chunk_sz == 0) {
+        got_zero_chunk = true;
+        break;
+      }
       while (cbuf.size() < chunk_sz + 2) {
         if (!fill()) break;
+      }
+      if (cbuf.size() < chunk_sz) {
+        resp.error = "Truncated chunked HTTP response";
+        return resp;
       }
       size_t take = std::min(chunk_sz, cbuf.size());
       if (!emit(reinterpret_cast<const uint8_t*>(cbuf.data()), take)) {
@@ -472,6 +503,10 @@ HttpResponse execute_single(const std::string& url, const HttpOptions& opts,
         return resp;
       }
       cbuf.erase(0, std::min(cbuf.size(), chunk_sz + 2));
+    }
+    if (!got_zero_chunk) {
+      resp.error = "Incomplete chunked HTTP stream (missing EOF chunk)";
+      return resp;
     }
   }
   return resp;
@@ -553,42 +588,56 @@ bool resolve_ipv4(const std::string& host, std::string* ip_out, std::string* err
 }
 
 HttpResponse get_string(const std::string& url, const HttpOptions& opts) {
-  std::string acc;
-  HttpResponse r = execute_with_redirects(url, opts, [&](const uint8_t* data, size_t len) {
-    acc.append(reinterpret_cast<const char*>(data), len);
-    return true;
-  });
-  r.body = std::move(acc);
-  return r;
+  HttpResponse last;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    std::string acc;
+    last = execute_with_redirects(url, opts, [&](const uint8_t* data, size_t len) {
+      acc.append(reinterpret_cast<const char*>(data), len);
+      return true;
+    });
+    last.body = std::move(acc);
+    if (last.ok()) return last;
+    if (last.status_code == 403 || last.status_code == 404) break;
+    if (attempt < 2) usleep(600000);
+  }
+  return last;
 }
 
 HttpResponse download_file(const std::string& url, const std::string& dst_path,
                            const HttpOptions& opts) {
-  std::string tmp = dst_path + ".part";
-  int fd = open(tmp.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0644);
-  if (fd < 0) {
-    HttpResponse r;
-    r.error = "Cannot open output file: " + tmp;
-    return r;
-  }
-  HttpResponse r = execute_with_redirects(url, opts, [&](const uint8_t* data, size_t len) {
-    size_t done = 0;
-    while (done < len) {
-      ssize_t n = write(fd, data + done, len - done);
-      if (n <= 0) return false;
-      done += static_cast<size_t>(n);
+  HttpResponse r;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    std::string tmp = dst_path + ".part";
+    int fd = open(tmp.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    if (fd < 0) {
+      r.error = "Cannot open output file: " + tmp;
+      return r;
     }
-    return true;
-  });
-  fsync(fd);
-  close(fd);
-  if (!r.ok()) {
+    uint64_t written = 0;
+    r = execute_with_redirects(url, opts, [&](const uint8_t* data, size_t len) {
+      size_t done = 0;
+      while (done < len) {
+        ssize_t n = write(fd, data + done, len - done);
+        if (n <= 0) return false;
+        done += static_cast<size_t>(n);
+      }
+      written += len;
+      return true;
+    });
+    fsync(fd);
+    close(fd);
+    if (r.ok() && written > 0) {
+      if (rename(tmp.c_str(), dst_path.c_str()) != 0) {
+        unlink(tmp.c_str());
+        r.error = "Failed renaming downloaded file";
+        return r;
+      }
+      return r;
+    }
     unlink(tmp.c_str());
-    return r;
-  }
-  if (rename(tmp.c_str(), dst_path.c_str()) != 0) {
-    unlink(tmp.c_str());
-    r.error = "Failed renaming downloaded file";
+    if (r.ok() && written == 0) r.error = "Downloaded 0 bytes";
+    if (r.status_code == 404) break;
+    if (attempt < 2) usleep(800000);
   }
   return r;
 }
