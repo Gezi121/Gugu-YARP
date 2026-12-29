@@ -2285,21 +2285,29 @@ def patch_wifi_backend(rec_dir: Path) -> None:
         '  run(std::string("dhcpcd ") + kInterface);\n'
         '  sleep(5);',
         '  note("Link established, requesting an address with dhcpcd...\\n");\n'
-        '  run(std::string("mkdir -p /data/misc/dhcp && dhcpcd -t 12 -4 ") + kInterface);\n'
-        '  for (int w = 0; w < 12; ++w) {\n'
+        '  run(std::string("mkdir -p /data/misc/dhcp /tmp/recovery /etc && "\n'
+        '                  "touch /tmp/recovery/dns.conf /etc/resolv.conf && "\n'
+        '                  "chmod 0666 /tmp/recovery/dns.conf /etc/resolv.conf 2>/dev/null; "\n'
+        '                  "dhcpcd -x ") + kInterface + " 2>/dev/null; killall dhcpcd 2>/dev/null; "\n'
+        '                  "rm -f /data/misc/dhcp/dhcpcd-*.lease* 2>/dev/null; "\n'
+        '                  "dhcpcd -A -t 20 -4 " + kInterface);\n'
+        '  if (first_line_of(std::string("ifconfig ") + kInterface + " | grep \'inet \'").empty()) {\n'
+        '    run(std::string("rm -f /data/misc/dhcp/dhcpcd-*.lease* 2>/dev/null; dhcpcd -A -t 15 -4 ") + kInterface);\n'
+        '  }\n'
+        '  for (int w = 0; w < 10; ++w) {\n'
         '    if (!first_line_of(std::string("ifconfig ") + kInterface + " | grep \'inet \'").empty()) break;\n'
-        '    usleep(500000);\n'
+        '    usleep(300000);\n'
         '  }',
-        "dhcpcd -t 12 -4 ",
-        "twrp_wifi_backend.cpp fast IPv4 dhcpcd lease with poll",
+        "dhcpcd -A -t 20 -4 ",
+        "twrp_wifi_backend.cpp instant noarp IPv4 dhcpcd lease with stale-lease cleanup",
     )
     replace_once(
         wb,
         '  note("Connected\\n");',
-        '  run("mkdir -p /tmp/recovery /etc && printf \\"nameserver 223.5.5.5\\\\nnameserver 119.29.29.29\\\\nnameserver 1.1.1.1\\\\nnameserver 8.8.8.8\\\\n\\" > /tmp/recovery/dns.conf && chmod 0644 /tmp/recovery/dns.conf && cp /tmp/recovery/dns.conf /etc/resolv.conf && chmod 0644 /etc/resolv.conf");\n'
+        '  run("mkdir -p /tmp/recovery /etc && if [ ! -s /tmp/recovery/dns.conf ]; then printf \\"nameserver 223.5.5.5\\\\nnameserver 119.29.29.29\\\\nnameserver 1.1.1.1\\\\nnameserver 8.8.8.8\\\\n\\" > /tmp/recovery/dns.conf; fi && chmod 0666 /tmp/recovery/dns.conf && cp /tmp/recovery/dns.conf /etc/resolv.conf && chmod 0666 /etc/resolv.conf");\n'
         '  note("Connected\\n");',
         "/tmp/recovery/dns.conf",
-        "twrp_wifi_backend.cpp DNS config write",
+        "twrp_wifi_backend.cpp preserve router DNS from dhcpcd hook + fallback",
     )
     replace_once(
         wb,

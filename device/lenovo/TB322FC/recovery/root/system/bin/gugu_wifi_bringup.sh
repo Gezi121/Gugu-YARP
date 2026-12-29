@@ -31,13 +31,17 @@ fi
 chown 1010:1010 /tmp/recovery/wpa_supplicant.conf 2>/dev/null || true
 chmod 0666 /tmp/recovery/wpa_supplicant.conf 2>/dev/null || true
 
-# Default DNS config (updated again after dhcpcd acquires IP)
+# Clear stale DHCP leases from Android OS / previous sessions so dhcpcd never wastes
+# 4-5s getting deferred NAKs from the router before soliciting a fresh IPv4 lease.
+rm -f /data/misc/dhcp/dhcpcd-*.lease* 2>/dev/null || true
+
+# Default DNS config (0666 so reduced-privilege dhcpcd-run-hooks UID 1014 can prepend router DNS)
 if [ ! -f /tmp/recovery/dns.conf ]; then
   printf "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 1.1.1.1\nnameserver 8.8.8.8\n" > /tmp/recovery/dns.conf
 fi
-chmod 0644 /tmp/recovery/dns.conf 2>/dev/null || true
+chmod 0666 /tmp/recovery/dns.conf 2>/dev/null || true
 cp /tmp/recovery/dns.conf /etc/resolv.conf 2>/dev/null || true
-chmod 0644 /etc/resolv.conf 2>/dev/null || true
+chmod 0666 /etc/resolv.conf 2>/dev/null || true
 
 # Fast-path: if wlan0 is already registered (from boot bring-up), bring link up & return instantly!
 if [ -d /sys/class/net/wlan0 ]; then

@@ -1,16 +1,22 @@
 #!/system/bin/sh
-# Gugu-YARP Recovery dhcpcd DNS hook: write router DNS + China/global fallback DNS
-mkdir -p /tmp/recovery /etc
+# Gugu-YARP Recovery dhcpcd DNS hook: write router DNS + China/global fallback DNS.
+# Note: dhcpcd drops privileges to UID 1014 (dhcp) before running hooks, so we write
+# into pre-created 0666 files (/tmp/recovery/dns.conf and /etc/resolv.conf) instead
+# of unlinking/recreating files inside root/wifi-owned directories.
 case "$reason" in
   BOUND|RENEW|REBIND|REBOOT)
-    : > /tmp/recovery/dns.conf
+    TMP_DNS=""
     for ns in $new_domain_name_servers; do
-      echo "nameserver $ns" >> /tmp/recovery/dns.conf
+      TMP_DNS="${TMP_DNS}nameserver ${ns}
+"
     done
-    printf "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 1.1.1.1\nnameserver 8.8.8.8\n" >> /tmp/recovery/dns.conf
-    chmod 0644 /tmp/recovery/dns.conf 2>/dev/null || true
-    cp /tmp/recovery/dns.conf /etc/resolv.conf 2>/dev/null || true
-    chmod 0644 /etc/resolv.conf 2>/dev/null || true
+    TMP_DNS="${TMP_DNS}nameserver 223.5.5.5
+nameserver 119.29.29.29
+nameserver 1.1.1.1
+nameserver 8.8.8.8
+"
+    printf "%s" "$TMP_DNS" > /tmp/recovery/dns.conf 2>/dev/null || true
+    printf "%s" "$TMP_DNS" > /etc/resolv.conf 2>/dev/null || true
     ;;
 esac
 exit 0

@@ -13,8 +13,8 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `b372850d0d789fa2ddc8ed4534c9cb903dbfefe61141020f1a34c605e96484b3` |
-| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 57,605,630 B / 54.94 MiB`) |
+| **SHA-256** | `3d15063afe3d6169b416a88284c1dffdbcb11ba9ee4aee38ec2b009f917e90f8` |
+| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 57,606,714 B / 54.94 MiB`) |
 | **Ramdisk 压缩** | LZ4（共计 `968` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
 | **通用 SPL 覆盖** | `os_version = 99.87.36` · `security_patch = 2099-12-31`（跨 A16 / A17 免 KeyMint 降级报错） |
@@ -40,18 +40,18 @@
 ```text
 Footer version:           1.0
 Image size:               104857600 bytes
-Original image size:      57610240 bytes
+Original image size:      57614336 bytes
 Public key (sha1):        2597c218aae470a130f61162feaae70afd97f011
 Algorithm:                SHA256_RSA4096
 Rollback Index:           1
 Partition Name:           recovery
 Hash Algorithm:           sha256
-Digest:                   0df45b320e0f63c5bd69be90d2333fd4ca8e2ceb9aeb83691a97fb7810469f6e
+Digest:                   aff70c7c9a59523a24d9961957d81c5b0625c429d51391e0661280e2689fc13c
 Prop: com.android.build.boot.os_version -> '99.87.36'
 Prop: com.android.build.boot.security_patch -> '2099-12-31'
 
 vbmeta: Successfully verified footer and SHA256_RSA4096 vbmeta struct in recovery.img
-recovery: Successfully verified sha256 hash of recovery.img for image of 57610240 bytes
+recovery: Successfully verified sha256 hash of recovery.img for image of 57614336 bytes
 ```
 
 ### 审计 2 & 3：LZ4 Ramdisk 解包与关键文件/特征码核查
@@ -117,7 +117,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5761024
 | **原生 120Hz 高刷与交互流畅度** | **PASS** | `Display Mode 0: 1904 x 3040 @ 120 FPS`，`LV_DEF_REFR_PERIOD = 8`，`twrp.perf.uclamp_min 768`；GitHub 修补页多仓切换 `87~106ms`（含 USB ADB 往返） |
 | **子页面左上角返回按钮 + 实时开关** | **PASS** | 全子页面默认显示圆形 `<` 返回键并实测点击顺滑返回首页；`设置 -> 通用设置 -> 子页面左上角显示返回按钮` 实测实时隐藏/恢复生效 |
 | **电池电量 & 双电芯 MM8013 熔断自检** | **PASS** | 状态栏开机即显示真实电量与充电状态；手动读取成功获取 SOH、循环次数、温度、电压电流与双电芯出厂日期，准确判定原厂熔断状态并内存缓存防二次解锁 |
-| **Qualcomm Peach v2 Wi-Fi** | **PASS** | 修复 `/tmp` (`1777`) 与 `/tmp/recovery/sockets` (`1010:1010`) 属主权限、补齐 `dhcpcd` 配置/DNS 钩子与 `ping_group_range`；开关打开即自动扫描并列出 2.4G/5G WPA2/WPA3 网络（支持中文 SSID 与混合 WPA2/WPA3 过渡连接） |
+| **Qualcomm Peach v2 Wi-Fi** | **PASS** | 修复 `/tmp` (`1777`) 与 `/tmp/recovery/sockets` (`1010:1010`) 属主权限、`dhcpcd.conf` 启用 `noarp` + `noipv4ll`、连接前清旧租约并运行 `dhcpcd -A -t 20 -4`（消除 5s ARP 探测 + 4.2s 旧租约 NAK 导致的超时无 IPv4/DNS 故障），且预置 `0666` `/tmp/recovery/dns.conf` 允许降权 `dhcpcd-run-hooks` 优先写入路由器 DNS；实机 `<0.5s` 获取 IPv4/网关，`gugu_patcher` 直连与 `ghfast` 秒拉 Release |
 | **GitHub 在线修补 + 一键 AVB 签名** | **PASS** | 实机 BoringSSL TLS 1.3 直连拉取 `tiann/KernelSU v3.3.2` / `SukiSU-Nova v3.0.0` / `BakaSU v1.0.0` / `APatch 11307`；自动识别 `android17-6.18` KMI 与 `ksud v3+` 参数变化，真机完成 `init_boot` 修补 + 非链式 AVB 签名 + `vbmeta` 同步，`gugu_avb verify-pair` 通过（`SAFE_GREEN`） |
 | **AVB 防爆红护盾 & ARB 检测** | **PASS** | `gugu_avb scan _a` 7/7 `SAFE_GREEN`，兼容旧版 ABL 识别与防回滚索引解析正常；链式与非链式重签均通过 `verify-pair` |
 | **9008 压缩包转卡刷 & 分区打包** | **PASS** | 未解压 `.zip` 9008 包自动识别解压并生成可刷 ZIP64；`gugu_edl pack-parts` 实机打包 `boot + vbmeta`（96 MiB）并通过 AVB 校验 |
@@ -130,7 +130,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5761024
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 b372850d0d789fa2ddc8ed4534c9cb903dbfefe61141020f1a34c605e96484b3）
+# 1. 核对校验值（应为 3d15063afe3d6169b416a88284c1dffdbcb11ba9ee4aee38ec2b009f917e90f8）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）
