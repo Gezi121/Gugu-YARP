@@ -432,26 +432,30 @@ int listen_abstract_socket(const std::string& name) {
   return fd;
 }
 
-int connect_gugu_cast(uint16_t port) {
-  int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return -1;
-  int one = 1;
-  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-  sockaddr_in addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(port);
-  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+int connect_gugu_cast(uint16_t port, int max_wait_ms = 0) {
+  const int attempts = std::max(1, (max_wait_ms / 100) + 1);
+  for (int i = 0; i < attempts && !g_stop.load(); ++i) {
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+      return fd;
+    }
     close(fd);
-    return -1;
+    if (i + 1 < attempts) usleep(100000);
   }
-  return fd;
+  return -1;
 }
 
-bool query_gugu_fb_size(int& fw, int& fh) {
+bool query_gugu_fb_size(int& fw, int& fh, int wait_ms = 3000) {
   fw = 1904;
   fh = 3040;
-  int fd = connect_gugu_cast(kGuguCastPort);
+  int fd = connect_gugu_cast(kGuguCastPort, wait_ms);
   if (fd < 0) return false;
   const char* req = "INFO\n";
   bool ok = false;
@@ -498,10 +502,20 @@ void send_cmd_line(int cmd_fd, const std::string& line) {
 }
 
 void run_control_loop(int cfd, int major_ver, int fb_w, int fb_h) {
-  int cmd_fd = connect_gugu_cast(kGuguCastPort);
+  int cmd_fd = connect_gugu_cast(kGuguCastPort, 5000);
   if (cmd_fd >= 0) {
     send_cmd_line(cmd_fd, "CMD\n");
   }
+  auto send_cmd = [&](const std::string& line) {
+    if (cmd_fd < 0) {
+      cmd_fd = connect_gugu_cast(kGuguCastPort, 500);
+      if (cmd_fd >= 0) send_cmd_line(cmd_fd, "CMD\n");
+    }
+    if (cmd_fd >= 0 && !send_all(cmd_fd, line.data(), line.size())) {
+      close(cmd_fd);
+      cmd_fd = -1;
+    }
+  };
 
   auto skip_bytes = [&](size_t n) -> bool {
     uint8_t tmp[256];
@@ -529,9 +543,9 @@ void run_control_loop(int cfd, int major_ver, int fb_w, int fb_h) {
       uint8_t action = b[0];
       uint32_t keycode = read_be32(b + 1);
       if (action == 1 /*ACTION_UP*/) {
-        if (keycode == 4) send_cmd_line(cmd_fd, "K BACK\n");
-        else if (keycode == 3) send_cmd_line(cmd_fd, "K HOME\n");
-        else if (keycode == 26) send_cmd_line(cmd_fd, "K POWER\n");
+        if (keycode == 4) send_cmd("K BACK\n");
+        else if (keycode == 3) send_cmd("K HOME\n");
+        else if (keycode == 26) send_cmd("K POWER\n");
       }
     } else if (type == 1) {
       // INJECT_TEXT (4B len + bytes)
@@ -560,7 +574,7 @@ void run_control_loop(int cfd, int major_ver, int fb_w, int fb_h) {
       if (ch != 0) {
         char line[48];
         int n = std::snprintf(line, sizeof(line), "%c %d %d\n", ch, fx, fy);
-        if (n > 0) send_cmd_line(cmd_fd, std::string(line, static_cast<size_t>(n)));
+        if (n > 0) send_cmd(std::string(line, static_cast<size_t>(n)));
       }
     } else if (type == 3) {
       // INJECT_SCROLL_EVENT (20B): pos(12) + hscroll(2) + vscroll(2) + buttons(4)
@@ -580,22 +594,22 @@ void run_control_loop(int cfd, int major_ver, int fb_w, int fb_h) {
         int fy2 = std::clamp(fy + dy, 40, fb_h - 40);
         char line[64];
         std::snprintf(line, sizeof(line), "D %d %d\n", fx, fy);
-        send_cmd_line(cmd_fd, line);
+        send_cmd(line);
         for (int s = 1; s <= 5; ++s) {
           usleep(12000);
           int cy = fy + (fy2 - fy) * s / 5;
           std::snprintf(line, sizeof(line), "M %d %d\n", fx, cy);
-          send_cmd_line(cmd_fd, line);
+          send_cmd(line);
         }
         usleep(12000);
         std::snprintf(line, sizeof(line), "U %d %d\n", fx, fy2);
-        send_cmd_line(cmd_fd, line);
+        send_cmd(line);
       }
     } else if (type == 4) {
       // BACK_OR_SCREEN_ON (1B action)
       uint8_t act = 0;
       if (!recv_all(cfd, &act, 1)) break;
-      if (act == 1) send_cmd_line(cmd_fd, "K BACK\n");
+      if (act == 1) send_cmd("K BACK\n");
     } else if (type == 5 || type == 6 || type == 7 || type == 11 || type == 14 || type == 17) {
       // Empty 0-byte payload messages (expand/collapse/rotate/open_kb/reset_video)
     } else if (type == 8 || type == 10) {
@@ -748,14 +762,14 @@ int run_scrcpy_server(const ScrcpyOptions& opt) {
     }
   }
 
-  // Explicitly disable audio stream on v2/v3 (0x00000000 => client continues video+control cleanly!)
-  if (audio_fd >= 0) {
-    if (opt.send_codec_meta) {
-      uint8_t disabled[4] = {0, 0, 0, 0};
-      send_all(audio_fd, disabled, sizeof(disabled));
-    }
-    close(audio_fd);
-    audio_fd = -1;
+  // Explicitly disable audio stream on v2/v3 (0x00000000 => SC_CODEC_ID_DISABLED_BY_DEVICE).
+  // CRITICAL: Do NOT close(audio_fd) immediately! Over USB ADB reverse/forward mux, an
+  // immediate close() sends CLSE racing the 4 zero bytes, causing PC scrcpy 2.4+
+  // (LenovoPadTools / 紫罗兰工具箱 / official scrcpy) to see EOF ("connection error") and
+  // exit with code 1 instead of continuing video + touch control! Keep audio_fd open until exit.
+  if (audio_fd >= 0 && opt.send_codec_meta) {
+    uint8_t disabled[4] = {0, 0, 0, 0};
+    send_all(audio_fd, disabled, sizeof(disabled));
   }
 
   std::thread ctrl_thread;
@@ -780,7 +794,9 @@ int run_scrcpy_server(const ScrcpyOptions& opt) {
       g_stop.store(true);
     }
 
-    int cast_fd = connect_gugu_cast(kGuguCastPort);
+    // Retry connecting to GuguCast up to 12s so launching scrcpy right as Recovery boots
+    // waits smoothly for gui2 display init instead of failing immediately.
+    int cast_fd = connect_gugu_cast(kGuguCastPort, 12000);
     if (cast_fd >= 0) {
       char sub[64];
       std::snprintf(sub, sizeof(sub), "SUB_RGB %d %d\n", enc_w, enc_h);
@@ -838,6 +854,7 @@ int run_scrcpy_server(const ScrcpyOptions& opt) {
 
   g_stop.store(true);
   if (video_fd >= 0) { shutdown(video_fd, SHUT_RDWR); close(video_fd); }
+  if (audio_fd >= 0) { shutdown(audio_fd, SHUT_RDWR); close(audio_fd); }
   if (control_fd >= 0) { shutdown(control_fd, SHUT_RDWR); close(control_fd); }
   if (ctrl_thread.joinable()) ctrl_thread.join();
   return 0;

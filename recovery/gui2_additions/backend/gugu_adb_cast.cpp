@@ -826,9 +826,6 @@ void gugu_adb_cast_submit_bgra(const uint8_t* bgra, int width, int height) {
 
   const bool need_snap = g_cast.want_full_snap.exchange(false, std::memory_order_acq_rel);
   const bool need_stream = g_cast.stream_clients.load(std::memory_order_relaxed) > 0;
-  // Zero CPU overhead when nobody is casting or taking a screenshot over ADB!
-  if (!need_snap && !need_stream) return;
-
   const size_t full_bytes = static_cast<size_t>(width) * height * 4;
 
   if (need_snap) {
@@ -843,16 +840,23 @@ void gugu_adb_cast_submit_bgra(const uint8_t* bgra, int width, int height) {
     if (!need_stream) return;
   }
 
-  // Throttle streaming downsample to <= 30 Hz and skip identical frames
+  // Throttle streaming downsample: <= 30 Hz when actively casting, or <= 2 Hz idle cache refresh
+  // ONLY when pixels actually changed (so a newly connected scrcpy/VNC client ALWAYS receives an
+  // immediate live frame even if the Recovery screen is completely static!).
   auto now = std::chrono::steady_clock::now();
+  const int min_ms = need_stream ? 30 : 500;
+  {
+    std::lock_guard<std::mutex> lk(g_cast.fb_mu);
+    if (g_cast.frame_seq > 0 &&
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - g_cast.last_sample_tp).count() < min_ms) {
+      return;
+    }
+  }
   uint64_t h = fast_frame_hash(bgra, full_bytes);
 
   std::lock_guard<std::mutex> lk(g_cast.fb_mu);
   if (g_cast.frame_seq > 0 && h == g_cast.last_hash) {
-    return;
-  }
-  if (g_cast.frame_seq > 0 &&
-      std::chrono::duration_cast<std::chrono::milliseconds>(now - g_cast.last_sample_tp).count() < 30) {
+    g_cast.last_sample_tp = now;
     return;
   }
 

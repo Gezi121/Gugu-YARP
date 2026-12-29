@@ -3609,6 +3609,37 @@ def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None
         "PATCH 3: twrp.cpp DRM + backlight ready wait",
     )
     pm = rec_dir / "partitionmanager.cpp"
+    kml = rec_dir / "kernel_module_loader.cpp"
+    if kml.is_file():
+        replace_once(
+            kml,
+            '  LOGINFO("Attempting to load modules\\n");',
+            '  LOGINFO("Attempting to load modules\\n");\n'
+            '  // Gugu-YARP: if all requested modules (spcom/spss_utils/adsp/etc.) are already\n'
+            '  // loaded by first-stage init or on-fs, skip mounting/unmounting /vendor so TWRP\n'
+            '  // NEVER SIGKILLs running ramdisk /vendor/bin/{sec_nvm,spdaemon,qseecomd} daemons!\n'
+            '  if (SkipLoadedKernelModules().empty()) {\n'
+            '    LOGINFO("All requested vendor modules already loaded; skipping /vendor mount/unmount\\n");\n'
+            '    android::base::SetProperty(TW_MODULES_MOUNTED_PROP, "true");\n'
+            '    return true;\n'
+            '  }',
+            "skipping /vendor mount/unmount",
+            "PATCH 4a: kernel_module_loader.cpp skip /vendor mount when modules already loaded",
+        )
+    twf = rec_dir / "twrp_functions.cpp"
+    if twf.is_file():
+        replace_once(
+            twf,
+            '    if (!(fields >> command >> pid) || pid <= 1 || pid == getpid() || command == "recovery") continue;',
+            '    if (!(fields >> command >> pid) || pid <= 1 || pid == getpid() || command == "recovery" ||\n'
+            '        command == "sec_nvm" || command == "spdaemon" || command == "qseecomd" ||\n'
+            '        command == "hlosminkdaemon" || command == "qrtr-ns" || command == "cnss-daemon" ||\n'
+            '        command == "wpa_supplicant" || command == "adbd" ||\n'
+            '        command.starts_with("android.hardwar") || command.starts_with("vendor.qti."))\n'
+            '      continue;',
+            'command == "spdaemon"',
+            "PATCH 4b: twrp_functions.cpp protect SPU/TEE/Wi-Fi ramdisk daemons from SIGKILL on /vendor unmount",
+        )
     replace_once(
         pm,
         "  if (TWPartition* data = FindPartitionByPath(\"/data\");\n"

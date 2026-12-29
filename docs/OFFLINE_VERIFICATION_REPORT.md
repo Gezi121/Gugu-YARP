@@ -13,7 +13,7 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `72bac69f4e4a84a6be7de7a3ded20673f0d4a479217e1998deb45a09fc1cb306` |
+| **SHA-256** | `46548141ea9e32b32dfa1d9ddccf8d68070cc9218241b6acc2e4f219466ef772` |
 | **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 55,924,933 B / 53.33 MiB`) |
 | **Ramdisk 压缩** | LZ4（解压后 `120,704,768 B`，共计 `959` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
@@ -112,7 +112,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5593088
 | 验收项 | 实测结果 | 实测关键数据 / 修复要点 |
 | :--- | :---: | :--- |
 | **锁 BL 绿锁直启 & 系统回切** | **PASS** | `recovery_a` 与现行 `vbmeta_a` 链式公钥精确匹配（`loc=1, key=2597c218`），全分区 SHA-256 回读一致；回切 Android 17 正常绿锁启动 |
-| **A17 全自动解密与速度** | **PASS** | 零重启一次解密（`Starting TWRP = 1`），`fox_spu_bringup` 耗时 `2s`，`prepdecrypt` 仅 **`5.21s`**（较初版 `23.59s` 提速 `18.3s`），`/data` 与 `/sdcard` 自动挂载 |
+| **A17 全自动解密与速度** | **PASS** | 跳过已全部加载的 `/vendor` 挂载卸载并保护 TEE/SPU 守护进程免受误杀（`Killing pid = 0`）；连续两次重启均零重启一次解密（`Starting TWRP = 1`），`fox_spu_bringup` 耗时 `2s`，`prepdecrypt` 仅 **`5.22s`**，实机重启到完整进入桌面仅 **`13.9s`** |
 | **纯净无配置首启（中文 + 北京时间）** | **PASS** | 删除 `.twrp_settings` 零配置首启直接呈现 100% 简体中文界面与 24 小时制北京时间（`TAIST-8` UTC+8，`tw_military_time=true`） |
 | **原生 120Hz 高刷与交互流畅度** | **PASS** | `Display Mode 0: 1904 x 3040 @ 120 FPS`，`LV_DEF_REFR_PERIOD = 8`，`twrp.perf.uclamp_min 768`；GitHub 修补页多仓切换 `87~106ms`（含 USB ADB 往返） |
 | **子页面左上角返回按钮 + 实时开关** | **PASS** | 全子页面默认显示圆形 `<` 返回键并实测点击顺滑返回首页；`设置 -> 通用设置 -> 子页面左上角显示返回按钮` 实测实时隐藏/恢复生效 |
@@ -122,7 +122,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5593088
 | **AVB 防爆红护盾 & ARB 检测** | **PASS** | `gugu_avb scan _a` 7/7 `SAFE_GREEN`，兼容旧版 ABL 识别与防回滚索引解析正常；链式与非链式重签均通过 `verify-pair` |
 | **9008 压缩包转卡刷 & 分区打包** | **PASS** | 未解压 `.zip` 9008 包自动识别解压并生成可刷 ZIP64；`gugu_edl pack-parts` 实机打包 `boot + vbmeta`（96 MiB）并通过 AVB 校验 |
 | **Y700 序列号检测与安全备份** | **PASS** | 原厂健康 `persist`（无 `.sn.bin`）正确显示 `序列号正常 (INTACT)` 零误报；只读备份 `devinfo.img` + `manifest.txt` 成功 |
-| **通用 ADB 投屏（scrcpy / 紫罗兰 / 联想工具箱）** | **PASS** | `adbd --device_banner=device` 上线即识别为通用 `device`；已使用 `LenovoPadTools`/`紫罗兰` 内置 `scrcpy 2.4` 真机直连并零报错录制 `3.89 MB` H.264 MP4；`screencap -p`、`input`、`wm`、VNC `:5900` 全通 |
+| **通用 ADB 投屏（scrcpy / 紫罗兰 / 联想工具箱）** | **PASS** | `adbd --device_banner=device` 上线即识别为通用 `device`；修复 `scrcpy 2.4+` 默认开启音频时 `audio_fd` 过早关闭竞态、静止屏首帧缓存与早启连接重试；已用 `LenovoPadTools`/`紫罗兰` 内置 `scrcpy 2.4`（**默认开启音频，无 `--no-audio`**）在**静止首页**与**刚进 REC** 两个场景下双双 `ExitCode=0` 零报错直连并录制 3.89 MB / 5.00 MB H.264 视频流，`screencap -p`/`input`/`wm`/VNC `:5900` 全通 |
 | **崩溃日志抓取（`pstore`）** | **PASS** | 开机自动抢救 `ramoops` 崩溃日志，一键打包输出至 `/sdcard/Gugu-YARP/logs/` |
 
 ---
@@ -130,7 +130,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5593088
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 72bac69f4e4a84a6be7de7a3ded20673f0d4a479217e1998deb45a09fc1cb306）
+# 1. 核对校验值（应为 46548141ea9e32b32dfa1d9ddccf8d68070cc9218241b6acc2e4f219466ef772）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）
