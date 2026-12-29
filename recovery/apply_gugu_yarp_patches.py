@@ -1824,19 +1824,21 @@ def patch_router_and_state(rec_dir: Path) -> None:
     )
     replace_once(
         gui2 / "pages" / "page_state.h",
+        "#include <string>\n#include <vector>",
+        "#include <array>\n#include <string>\n#include <vector>",
+        "#include <array>",
+        "page_state.h include <array>",
+    )
+    replace_once(
+        gui2 / "pages" / "page_state.h",
         "  reboot_page_state reboot;\n};",
         "  reboot_page_state reboot;\n"
         "  int gugu_avb_tab = 0;\n"
-        "  int gugu_avb_manual_part = 1;\n"
-        "  bool gugu_avb_manual_use_dev_part = false;\n"
-        "  std::string gugu_avb_manual_target_img;\n"
-        "  bool gugu_avb_manual_use_dev_vbmeta = true;\n"
-        "  std::string gugu_avb_manual_vbmeta_img;\n"
-        "  int gugu_avb_manual_scheme = 2;\n"
-        "  std::string gugu_avb_manual_custom_key;\n"
-        "  bool gugu_avb_manual_custom_chained = true;\n"
-        "  bool gugu_avb_manual_custom_disable_verity = false;\n"
-        "  int gugu_avb_pick_mode = 0;\n"
+        "  uint32_t gugu_avb_part_mask = (1u << 1);\n"
+        "  std::array<bool, 8> gugu_avb_use_dev = {false, false, false, false, false, true, false, false};\n"
+        "  std::array<std::string, 8> gugu_avb_part_imgs;\n"
+        "  int gugu_avb_manual_scheme = 1;\n"
+        "  int gugu_avb_pick_part = -1;\n"
         "  bool gugu_avb_chained = false;\n"
         "  bool gugu_avb_block_unsafe = true;\n"
         "  bool gugu_avb_auto_sign = true;\n"
@@ -2487,13 +2489,13 @@ def patch_gui2_cpp(rec_dir: Path) -> None:
     page_state.install_repack = false;
     page_state.gugu_patch_picking_img = false;
     page_state.gugu_edl_picking_pkg = false;
-    page_state.gugu_avb_pick_mode = 0;
+    page_state.gugu_avb_pick_part = -1;
     navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
     return;
   }
   if (definition->id == action_id::GUGU_AVB) {
     page_state.gugu_avb_tab = 0;
-    page_state.gugu_avb_pick_mode = 0;
+    page_state.gugu_avb_pick_part = -1;
     gugu_svc.start_refresh_avb_async(false);
     navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::PUSH);
     return;
@@ -2924,89 +2926,52 @@ static void gugu_avb_tab_cb(lv_event_t* event) {
   navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
 }
 
-static void gugu_avb_manual_part_cb(lv_event_t* event) {
+static void gugu_avb_manual_part_toggle_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
   const auto* val = static_cast<const int*>(lv_event_get_user_data(event));
-  if (val == nullptr) return;
-  page_state.gugu_avb_manual_part = *val;
+  if (val == nullptr || *val < 0 || *val >= 8) return;
+  const uint32_t next_mask = page_state.gugu_avb_part_mask ^ (1u << static_cast<unsigned>(*val));
+  if (next_mask == 0) return;  // Keep at least 1 partition selected
+  page_state.gugu_avb_part_mask = next_mask;
+  // Auto-switch signing scheme immediately when partition selection changes!
+  page_state.gugu_avb_manual_scheme = gui2_pages::gugu_avb_auto_scheme_for_mask(next_mask);
   navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
 }
 
-static void gugu_avb_manual_use_dev_part_cb(lv_event_t* event) {
-  if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
-  lv_obj_t* t = static_cast<lv_obj_t*>(lv_event_get_target(event));
-  page_state.gugu_avb_manual_use_dev_part = t != nullptr && lv_obj_has_state(t, LV_STATE_CHECKED);
-  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
-}
-
-static void gugu_avb_manual_pick_target_cb(lv_event_t* event) {
+static void gugu_avb_manual_pick_file_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
-  page_state.gugu_avb_pick_mode = 1;
+  const auto* val = static_cast<const int*>(lv_event_get_user_data(event));
+  if (val == nullptr || *val < 0 || *val >= 8) return;
+  page_state.gugu_avb_pick_part = *val;
   page_state.gugu_patch_picking_img = false;
   page_state.gugu_edl_picking_pkg = false;
   page_state.install_repack = false;
   navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
 }
 
-static void gugu_avb_manual_use_dev_vbm_cb(lv_event_t* event) {
-  if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
-  lv_obj_t* t = static_cast<lv_obj_t*>(lv_event_get_target(event));
-  page_state.gugu_avb_manual_use_dev_vbmeta = t != nullptr && lv_obj_has_state(t, LV_STATE_CHECKED);
-  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
-}
-
-static void gugu_avb_manual_pick_vbm_cb(lv_event_t* event) {
+static void gugu_avb_manual_toggle_device_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
-  page_state.gugu_avb_pick_mode = 2;
-  page_state.gugu_patch_picking_img = false;
-  page_state.gugu_edl_picking_pkg = false;
-  page_state.install_repack = false;
-  navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
+  const auto* val = static_cast<const int*>(lv_event_get_user_data(event));
+  if (val == nullptr || *val < 0 || *val >= 8) return;
+  page_state.gugu_avb_use_dev[*val] = !page_state.gugu_avb_use_dev[*val];
+  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
 }
 
 static void gugu_avb_manual_scheme_cb(lv_event_t* event) {
   if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
   const auto* val = static_cast<const int*>(lv_event_get_user_data(event));
-  if (val == nullptr) return;
+  if (val == nullptr || !gui2_pages::gugu_avb_scheme_enabled(page_state.gugu_avb_part_mask, *val))
+    return;
   page_state.gugu_avb_manual_scheme = *val;
   navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
 }
 
-static void gugu_avb_manual_pick_key_cb(lv_event_t* event) {
-  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
-  page_state.gugu_avb_pick_mode = 3;
-  page_state.gugu_patch_picking_img = false;
-  page_state.gugu_edl_picking_pkg = false;
-  page_state.install_repack = false;
-  navigate_to(page_kind::INSTALL, nullptr, page_transition::PUSH);
-}
-
-static void gugu_avb_manual_custom_chain_cb(lv_event_t* event) {
-  if (lv_event_get_code(event) != LV_EVENT_CLICKED || !accept_click(event)) return;
-  const auto* val = static_cast<const int*>(lv_event_get_user_data(event));
-  if (val == nullptr) return;
-  page_state.gugu_avb_manual_custom_chained = (*val == 1);
-  navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
-}
-
-static void gugu_avb_manual_custom_flags_cb(lv_event_t* event) {
-  if (lv_event_get_code(event) != LV_EVENT_VALUE_CHANGED) return;
-  lv_obj_t* t = static_cast<lv_obj_t*>(lv_event_get_target(event));
-  page_state.gugu_avb_manual_custom_disable_verity =
-      t != nullptr && lv_obj_has_state(t, LV_STATE_CHECKED);
-}
-
 static gui2_backend::gugu_manual_avb_request make_manual_avb_req(bool flash) {
   gui2_backend::gugu_manual_avb_request req;
-  req.part_idx = page_state.gugu_avb_manual_part;
-  req.use_device_part = page_state.gugu_avb_manual_use_dev_part;
-  req.target_img_path = page_state.gugu_avb_manual_target_img;
-  req.use_device_vbmeta = page_state.gugu_avb_manual_use_dev_vbmeta;
-  req.vbmeta_img_path = page_state.gugu_avb_manual_vbmeta_img;
+  req.part_mask = page_state.gugu_avb_part_mask;
+  req.use_device = page_state.gugu_avb_use_dev;
+  req.part_imgs = page_state.gugu_avb_part_imgs;
   req.scheme = page_state.gugu_avb_manual_scheme;
-  req.custom_key_pem = page_state.gugu_avb_manual_custom_key;
-  req.custom_chained = page_state.gugu_avb_manual_custom_chained;
-  req.custom_disable_verity = page_state.gugu_avb_manual_custom_disable_verity;
   req.flash_to_device = flash;
   return req;
 }
@@ -3028,11 +2993,8 @@ static void gugu_avb_manual_flash_cb(lv_event_t* event) {
   if (!art.valid) return;
   static std::string flash_body;
   static std::string flash_note;
-  std::string target_desc = art.partition + art.slot;
-  if (!art.signed_vbmeta_path.empty()) target_desc += " + vbmeta" + art.slot;
-  if (!art.migrated_vbs_path.empty()) target_desc += " + vbmeta_system" + art.slot;
-  flash_body = "即将直接刷入本机分区：" + target_desc + "\\n签名模式：" + art.scheme_desc +
-               " · " + art.verify_detail + "\\n请核对分区与模式，5 秒倒计时结束后才可解锁确认！";
+  flash_body = "即将直接刷入本机分区：" + art.summary_targets + "\\n签名模式：" + art.scheme_desc +
+               " · " + art.verify_detail + "\\n刷前将自动备份原分区，5 秒倒计时结束后才可解锁确认！";
   flash_note = "已保存副本目录：" + art.out_dir;
   gui2_pages::gugu_danger_confirm_options dopts;
   dopts.metrics = &ui;
@@ -3094,10 +3056,12 @@ static void gugu_avb_sign_part_cb(lv_event_t* event) {
   // pre-selected in AOSP Standard (topology-safe) mode, requiring export + 5s confirm to flash.
   // kAvbParts order: 0=vbmeta, 1=boot, 2=init_boot, 3=vendor_boot, 4=dtbo, 5=recovery, 6=vbmeta_system
   static constexpr int kRowToManualPart[7] = {5, 0, 1, 2, 3, 4, 6};
-  page_state.gugu_avb_manual_part = (*idx < 7) ? kRowToManualPart[*idx] : 1;
-  page_state.gugu_avb_manual_use_dev_part = true;
-  page_state.gugu_avb_manual_use_dev_vbmeta = true;
-  page_state.gugu_avb_manual_scheme = 2;  // AOSP 标准（自动严格保链/非链拓扑）
+  const int pidx = (*idx < 7) ? kRowToManualPart[*idx] : 1;
+  page_state.gugu_avb_part_mask = (1u << static_cast<unsigned>(pidx));
+  page_state.gugu_avb_use_dev[pidx] = true;
+  page_state.gugu_avb_use_dev[5] = true;
+  page_state.gugu_avb_manual_scheme =
+      gui2_pages::gugu_avb_auto_scheme_for_mask(page_state.gugu_avb_part_mask);
   page_state.gugu_avb_tab = 0;
   navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::REPLACE);
 }
@@ -3174,40 +3138,28 @@ static void show_gugu_avb_page(page_transition transition) {
   opt.tab_values = kGuguAvbTabValues;
   opt.slot_label = "拯救者 Y700 四代 (TB322FC) · 槽位 " +
                    std::string(gugu_svc.active_slot_suffix() == "_b" ? "B" : "A");
+  opt.slot_suffix = gugu_svc.active_slot_suffix();
   opt.key_summary = "内置免解 BL 密钥: AOSP testkey_rsa4096 (SHA1: 2597c218...7011)";
-  opt.manual_part = page_state.gugu_avb_manual_part;
-  opt.manual_use_device_part = page_state.gugu_avb_manual_use_dev_part;
-  opt.manual_target_img = page_state.gugu_avb_manual_target_img;
-  opt.manual_use_device_vbmeta = page_state.gugu_avb_manual_use_dev_vbmeta;
-  opt.manual_vbmeta_img = page_state.gugu_avb_manual_vbmeta_img;
+  opt.manual_part_mask = page_state.gugu_avb_part_mask;
+  opt.manual_use_device = page_state.gugu_avb_use_dev;
+  opt.manual_part_imgs = page_state.gugu_avb_part_imgs;
   opt.manual_scheme = page_state.gugu_avb_manual_scheme;
-  opt.manual_custom_key_pem = page_state.gugu_avb_manual_custom_key;
-  opt.manual_custom_chained = page_state.gugu_avb_manual_custom_chained;
-  opt.manual_custom_disable_verity = page_state.gugu_avb_manual_custom_disable_verity;
   {
     const auto art = gugu_svc.last_signed_artifact();
     opt.has_signed_output = art.valid;
     if (art.valid) {
       opt.signed_output_title =
-          "已签就绪：" + art.partition + art.slot +
-          (art.signed_vbmeta_path.empty() ? "" : " + vbmeta" + art.slot) + " (" +
-          art.scheme_desc + ")";
+          "已签就绪：" + art.summary_targets + " (" + art.scheme_desc + ")";
       opt.signed_output_detail =
           "校验结果：" + art.verify_detail + "\\n输出目录：" + art.out_dir;
     }
   }
-  opt.manual_part_callback = gugu_avb_manual_part_cb;
+  opt.manual_part_toggle_callback = gugu_avb_manual_part_toggle_cb;
   opt.manual_part_values = kGuguAvbPartValues;
-  opt.manual_use_device_part_callback = gugu_avb_manual_use_dev_part_cb;
-  opt.manual_pick_target_callback = gugu_avb_manual_pick_target_cb;
-  opt.manual_use_device_vbmeta_callback = gugu_avb_manual_use_dev_vbm_cb;
-  opt.manual_pick_vbmeta_callback = gugu_avb_manual_pick_vbm_cb;
+  opt.manual_pick_file_callback = gugu_avb_manual_pick_file_cb;
+  opt.manual_toggle_device_callback = gugu_avb_manual_toggle_device_cb;
   opt.manual_scheme_callback = gugu_avb_manual_scheme_cb;
   opt.manual_scheme_values = kGuguAvbSchemeValues;
-  opt.manual_pick_key_callback = gugu_avb_manual_pick_key_cb;
-  opt.manual_custom_chain_callback = gugu_avb_manual_custom_chain_cb;
-  opt.manual_custom_chain_values = kGuguModeValues;
-  opt.manual_custom_flags_callback = gugu_avb_manual_custom_flags_cb;
   opt.manual_export_callback = gugu_avb_manual_export_cb;
   opt.manual_flash_callback = gugu_avb_manual_flash_cb;
   opt.chained_mode = page_state.gugu_avb_chained;
@@ -3821,18 +3773,11 @@ static void show_home_page(page_transition transition) {
         '  page_state.install_selection = file_manager_join(folder, name);',
         'static void select_install_file(const std::string& folder, const std::string& name) {\n'
         '  const std::string picked_path = file_manager_join(folder, name);\n'
-        '  if (page_state.gugu_avb_pick_mode != 0) {\n'
-        '    const int mode = page_state.gugu_avb_pick_mode;\n'
-        '    page_state.gugu_avb_pick_mode = 0;\n'
-        '    if (mode == 1) {\n'
-        '      page_state.gugu_avb_manual_use_dev_part = false;\n'
-        '      page_state.gugu_avb_manual_target_img = picked_path;\n'
-        '    } else if (mode == 2) {\n'
-        '      page_state.gugu_avb_manual_use_dev_vbmeta = false;\n'
-        '      page_state.gugu_avb_manual_vbmeta_img = picked_path;\n'
-        '    } else if (mode == 3) {\n'
-        '      page_state.gugu_avb_manual_custom_key = picked_path;\n'
-        '    }\n'
+        '  if (page_state.gugu_avb_pick_part >= 0 && page_state.gugu_avb_pick_part < 8) {\n'
+        '    const int idx = page_state.gugu_avb_pick_part;\n'
+        '    page_state.gugu_avb_pick_part = -1;\n'
+        '    page_state.gugu_avb_use_dev[idx] = false;\n'
+        '    page_state.gugu_avb_part_imgs[idx] = picked_path;\n'
         '    navigate_to(page_kind::GUGU_AVB, nullptr, page_transition::POP);\n'
         '    return;\n'
         '  }\n'

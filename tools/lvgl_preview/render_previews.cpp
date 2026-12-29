@@ -214,7 +214,13 @@ int main(int argc, char** argv) {
     opt.metrics = &gui2_core::ui;
     opt.strings = &zh;
     opt.slot_label = "拯救者 Y700 四代 (TB322FC) · 槽位 A";
+    opt.slot_suffix = "_a";
     opt.key_summary = "免解 BL 公钥: AOSP testkey_rsa4096 · SHA1 2597c218...7011";
+    opt.manual_part_mask = (1u << 0) | (1u << 1);  // boot + init_boot mixed demo
+    opt.manual_part_imgs[0] = "/sdcard/Download/boot_6.18.img";
+    opt.manual_part_imgs[1] = "/sdcard/Download/ksu_init_boot.img";
+    opt.manual_use_device[5] = true;
+    opt.manual_scheme = 3;  // auto-matched custom mixed mode
     opt.chained_mode = false;
     opt.block_unsafe = true;
     opt.auto_sign_on_flash = true;

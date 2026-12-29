@@ -22,7 +22,7 @@
 ## 功能介绍
 
 - **Android 16 / 17 多系统解密**：支持 ZUXOS / ColorOS 16 & 17 `/data` 自动解密，失败时在屏幕直接显示中文排查提示。
-- **AVB 签名中心 (`gugu_avb`)**：双文件夹架构（「分区签名」+「实时状态」），支持 8 大分区（`boot / init_boot / vendor_boot / dtbo / recovery / vbmeta / vbmeta_system / vbmeta_vendor`）自由选镜像与本机/外部 `vbmeta`，提供链式 / 非链 / AOSP 标准 / 自定义 4 种方案，签后导出至 `/sdcard/Download/gugu/` 并支持 5 秒倒计时安全直刷；内置 5 层免解 BL 防爆红拓扑死锁与自动备份回读校验。
+- **AVB 签名中心 (`gugu_avb`)**：双文件夹架构（「分区签名」+「实时状态」），支持 8 大分区（`boot / init_boot / vendor_boot / dtbo / recovery / vbmeta / vbmeta_system / vbmeta_vendor`）**多选分区统一同步至 1 份 `vbmeta`**，选中分区后**自动切换对应签名方式并灰显禁用不支持项**（链式 / 非链 / AOSP 标准 / 自定义混合链式+非链），每行提供「本地文件框 + 选择 + 勾选默认本机镜像」三段式操作条；内置 **6 层免解 BL 防爆红与错选镜像防呆拦截**（魔数/内核头/内嵌分区名校验 + 拓扑死锁 + 批量交叉验签 + 5 秒倒计时确认 + 自动备份回读）。
 - **9008 线刷包转卡刷 & 直刷 (`gugu_edl`)**：支持已解压目录与未解压 `.zip / .7z / .tar.gz` 压缩包，硬跳过 `GPT / devinfo / persist / userdata`，直刷默认防覆盖 Rec 并刷后校验卡槽。
 - **独立制作分区卡刷包**：一键制作 `boot`、`init_boot + vbmeta`、完整引导、独立 `recovery` 或自选分区卡刷包，打包前强制 AVB 体检并标红提醒异常。
 - **Peach v2 Wi-Fi + GitHub 一键修补 (`gugu_patcher`)**：内置 Recovery 无线网络，拉取 KernelSU / SukiSU-Nova / BakaSU / KernelSU-Next / AnyKernel3 / APatch，支持本机提取或自选本地 `.img` 修补并自动签名。
@@ -71,7 +71,7 @@
 </table>
 </div>
 
-- 双文件夹架构：「分区签名」支持 8 分区任选、自选镜像与本机/外部 `vbmeta`、链式 / 非链 / AOSP 标准 / 自定义 4 模式，签完输出至 `/sdcard/Download/gugu/` 带日期目录并提供 **5 秒倒计时确认直刷**；「实时状态」实时体检本机全分区并内置硬性拓扑防爆红保护。
+- 双文件夹架构：「分区签名」支持 8 分区**多选共用 1 份 `vbmeta`**、随分区自动切换签名并禁用不支持模式（自定义 = 链式 + 非链同签）、逐分区「本地文件框 + 选择 + 勾选默认本机镜像」及错选防呆拦截，签完输出至 `/sdcard/Download/gugu/` 带日期目录并提供 **5 秒倒计时确认直刷**；「实时状态」实时体检本机全分区并内置硬性拓扑防爆红保护。
 
 ---
 

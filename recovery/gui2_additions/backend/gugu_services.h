@@ -1,7 +1,9 @@
 #ifndef GUI2_BACKEND_GUGU_SERVICES_H
 #define GUI2_BACKEND_GUGU_SERVICES_H
 
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -34,26 +36,29 @@ struct gugu_home_status {
 };
 
 struct gugu_manual_avb_request {
-  int part_idx = 1;  // 0=boot..7=vbmeta_vendor
-  bool use_device_part = false;
-  std::string target_img_path;
-  bool use_device_vbmeta = true;
-  std::string vbmeta_img_path;
-  int scheme = 2;  // 0=链式, 1=非链, 2=AOSP标准, 3=自定义
-  std::string custom_key_pem;
-  bool custom_chained = true;
-  bool custom_disable_verity = false;
+  uint32_t part_mask = (1u << 1);  // bitmask over 0=boot..7=vbmeta_vendor
+  std::array<bool, 8> use_device = {false, false, false, false, false, true, false, false};
+  std::array<std::string, 8> part_imgs;
+  int scheme = 1;  // 0=链式, 1=非链, 2=AOSP标准, 3=自定义(链式+非链混合)
   bool flash_to_device = false;
+};
+
+struct gugu_signed_item {
+  std::string partition;
+  std::string signed_path;
+  std::string mode_label;
+  std::string verify_detail;
+  bool is_vbmeta_table = false;
 };
 
 struct gugu_signed_artifact {
   bool valid = false;
-  std::string partition;
   std::string slot;
+  std::string summary_targets;
   std::string scheme_desc;
   std::string verify_detail;
   std::string out_dir;
-  std::string signed_part_path;
+  std::vector<gugu_signed_item> items;
   std::string signed_vbmeta_path;
   std::string migrated_vbs_path;
 };

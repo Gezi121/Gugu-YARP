@@ -13,8 +13,8 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `ef53a2afc6cf309a10a67b4189099f2707906e793cfb3da5ed4776c123fe01e5` |
-| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 57,607,988 B / 54.94 MiB`) |
+| **SHA-256** | `48ba656fc97c25e97f60104d5b795a25e7bb914e7b4c5538e18330a0df996675` |
+| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 57,672,268 B / 55.00 MiB`) |
 | **Ramdisk 压缩** | LZ4（共计 `968` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
 | **通用 SPL 覆盖** | `os_version = 99.87.36` · `security_patch = 2099-12-31`（跨 A16 / A17 免 KeyMint 降级报错） |
@@ -40,18 +40,18 @@
 ```text
 Footer version:           1.0
 Image size:               104857600 bytes
-Original image size:      57614336 bytes
+Original image size:      57679872 bytes
 Public key (sha1):        2597c218aae470a130f61162feaae70afd97f011
 Algorithm:                SHA256_RSA4096
 Rollback Index:           1
 Partition Name:           recovery
 Hash Algorithm:           sha256
-Digest:                   9eb6e5f25851ba5cdc21fe4e6ff84bf955163ae2e878f3ea8f7f7add805e1444
+Digest:                   507ffd8758d2028ddbd0b9cfa10b0b20ddf1c9c38a7abf93e3b3ba964e978d01
 Prop: com.android.build.boot.os_version -> '99.87.36'
 Prop: com.android.build.boot.security_patch -> '2099-12-31'
 
 vbmeta: Successfully verified footer and SHA256_RSA4096 vbmeta struct in recovery.img
-recovery: Successfully verified sha256 hash of recovery.img for image of 57614336 bytes
+recovery: Successfully verified sha256 hash of recovery.img for image of 57679872 bytes
 ```
 
 ### 审计 2 & 3：LZ4 Ramdisk 解包与关键文件/特征码核查
@@ -114,7 +114,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5761433
 | **锁 BL 绿锁直启 & 双内核兼容** | **PASS** | `recovery_a` 与现行 `vbmeta_a` 链式公钥精确匹配（`loc=1, key=2597c218`），全分区 SHA-256 回读一致；消除 `init.recovery.qcom.rc` `on fs` 同步拉起 ADSP 引发的 **6.6 内核 72 秒卡一屏死锁**（拆分为独立异步服务 `system/bin/gugu_adsp_bringup.sh` 按 `*adsp*` 名称自适应匹配 `remoteproc0/1`），6.6.139 实机 `adsp.mdt` 加载耗时从 `61,661ms` 超时降至 **`2.5ms` / `1.67s` 就绪**，亮屏时间从 `72.75s` 骤降至 **`6.99s`**（提速超 10 倍） |
 | **A16 / A17 全量 V4.1 解密引擎（含锁屏密码）** | **PASS** | 完整融合 V4.1 解密底座：新增开源原生 `fox_spu_check`（实查全部 7 个 AIDL Binder 接口）、新增 `fox_crypto_select.sh`（只读挂载活跃槽位 `vendor/build.prop` 严格单选 SPU/TEE Gatekeeper 消除双服务抢占）、修复 `ueventd.rc` `/dev/dma_heap/*` 永久 `0660`、修复 `init.recovery.qcom.rc` `/firmware` 空格挂载语法与严禁 B 槽回退 `modem_a`、`vendor.boot-qti` 留在 `on fs` 消除 `IBootControl` 循环等待、`DecryptData()` 90 秒无死锁等待 + `macchiato -11` 放行；实机 Linux 6.6.139 冷启 **`4s` 内完成 SPU/7-AIDL 就绪**，`gk_spu=running` 单 Gatekeeper，输入锁屏密码零重启一次解开 `/data`（`Starting TWRP = 1`，`Killing pid = 0`） |
 | **物理电源键真息屏 / 唤醒 & 底栏高亮** | **PASS** | 反汇编实机 `msm_drm.ko` 确认 `aw99706a` 驱动忽略 `brightness=0` 仅在 DRM disable 时闭背光；移除 `TW_NO_SCREEN_BLANK` 启用原子 DRM `gr_fb_blank`，实机实测按电源键触发 `aw99706a close backlight, autosuspend 0` (`dpms=Off, bl=0`)，息屏误触保持 `Off`，再次按键恢复 `bl=1000` 并进入「滑动以解锁」；底栏图标按当前页面实时切换高亮胶囊与钴蓝着色 |
-| **AVB 签名中心（双文件夹 + 5 层防爆红死锁）** | **PASS** | 重做为「分区签名 + 实时状态」双文件夹架构，支持 8 大分区、本机/外部镜像与 `vbmeta` 灵活组合、链式 / 非链 / AOSP 标准 / 自定义 4 模式，签后保存至 `/sdcard/Download/gugu/AVB_<分区>_<模式>_<日期>/` 并提供 **5 秒倒计时红感叹号确认直刷**；取消实时状态卡片单点直刷、硬性锁死 TB322FC 拓扑（QEMU ARM64 + Google `avbtool.py` 实测硬拦截 `boot` 链式降非链及 `init_boot` 越界 `loc=4`）、刷前自动备份与刷后逐字节回读校验、防回滚改为只读检测 |
+| **AVB 签名中心（多选 1 份 vbmeta + 6 层防呆防爆红）** | **PASS** | 重做为「分区签名 + 实时状态」双文件夹架构：支持 8 大分区**多选共用 1 份 `vbmeta`**、选分区后自动切换签名模式并灰显禁用不支持项（`boot/recovery`→链式、`init_boot/vendor_boot/dtbo`→非链、链式+非链多选→自定义混合、纯校验表→AOSP标准），每行提供「本地文件选择框 + 选择按钮 + 勾选本机镜像」；新增 **错选镜像防呆拦截**（校验 `ANDROID!/VNDRBOOT/DTBO/AVB0` 魔数、`kernel_size` 区分 `boot` 与 `init_boot/recovery`、内嵌 AVB 分区名、主表/系统表区分）+ 多分区合并 `vbmeta` 双向交叉验签（Google 官方 `avbtool.py verify_image` 实测 `vbmeta + boot + recovery + vbmeta_system + init_boot + dtbo + vendor_boot` 6 分区全过）+ 5 秒倒计时原子刷入与刷前全量原分区备份 |
 | **GitHub 在线修补 + 一键 AVB 签名（稳定性加固）** | **PASS** | 修复 `gugu_http.cpp` 半截断流误判成功漏洞，新增字节/EOF 校验、`EINTR`/`SSL_ERROR_WANT_READ` 续读、原子递增 DNS TXID、3 次重试 + 多镜像故障转移 + ELF/ZIP 魔数验真 + `api.github.com` 403/超时免限流 HTML 镜像回退；修复 `gugu_patcher.cpp` 链式 `boot` 公钥不匹配漏同步 `vbmeta` 与 A17/358 `vbmeta_system` 自动迁移 |
 | **纯净无配置首启（中文 + 北京时间）** | **PASS** | 删除 `.twrp_settings` 零配置首启直接呈现 100% 简体中文界面与 24 小时制北京时间（`TAIST-8` UTC+8，`tw_military_time=true`） |
 | **原生 120Hz 高刷与交互流畅度** | **PASS** | `Display Mode 0: 1904 x 3040 @ 120 FPS`，`LV_DEF_REFR_PERIOD = 8`，`twrp.perf.uclamp_min 768`；GitHub 修补页多仓切换 `87~106ms`（含 USB ADB 往返） |
@@ -133,7 +133,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5761433
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 ef53a2afc6cf309a10a67b4189099f2707906e793cfb3da5ed4776c123fe01e5）
+# 1. 核对校验值（应为 48ba656fc97c25e97f60104d5b795a25e7bb914e7b4c5538e18330a0df996675）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）
