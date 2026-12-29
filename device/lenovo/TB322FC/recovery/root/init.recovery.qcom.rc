@@ -147,6 +147,16 @@ service fox_clear_bcb /system/bin/sh -c "sleep 30; dd if=/dev/zero of=/dev/block
      oneshot
      seclabel u:r:recovery:s0
 
+# Non-blocking ADSP bring-up (runs AFTER on-fs finishes so ueventd is NEVER deadlocked
+# loading adsp.mdt — eliminates the 66.7s 6.6-kernel first-screen freeze while still
+# bringing up PMIC / battery % / dual-cell MM8013 qcom-battery in <1s!).
+service gugu_adsp_bringup /system/bin/sh /system/bin/gugu_adsp_bringup.sh
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
+
 # Sequenced SPU bring-up (see /system/bin/fox_spu_bringup.sh for the rationale)
 service fox_spu_bringup /system/bin/sh /system/bin/fox_spu_bringup.sh
     user root
@@ -184,20 +194,23 @@ on fs
      # fmask=0077 (root only) on this kernel, which made both fail with EACCES
      # and silently broke the whole SPU chain. These options match what the
      # running system uses for /vendor/firmware_mnt.
+     # Wait briefly for ueventd to populate the by-name symlinks (takes <100ms
+     # after UFS probe) so modem/persist/spunvm never race ENOENT and bind-mount
+     # empty rootfs onto /mnt/vendor/persist!
+     wait /dev/block/bootdevice/by-name/modem${ro.boot.slot_suffix} 3
      mount vfat /dev/block/bootdevice/by-name/modem${ro.boot.slot_suffix} /firmware ro,uid=1000,gid=1000,fmask=0337,dmask=0227,shortname=lower
      symlink /firmware /vendor/firmware_mnt
-     wait /firmware/image/adsp.mdt
-     # Load ADSP firmware for PMIC, battery fuel gauges & /sys/class/qcom-battery/*
-     wait /sys/kernel/boot_adsp/ssr
-     write /sys/kernel/boot_adsp/ssr 1
-     wait /sys/class/remoteproc/remoteproc0/state 3
-     write /sys/class/remoteproc/remoteproc0/state start
+     # NOTE: NEVER run synchronous `wait /sys/kernel/boot_adsp/ssr` or
+     # `write /sys/class/remoteproc/remoteproc0/state start` inside `on fs`!
+     # On 6.6 kernels that deadlocks init <-> ueventd for 66.7s on Lenovo first logo.
+     # ADSP bring-up is started asynchronously via gugu_adsp_bringup below (<1s!).
      # persist/spunvm are SPU dependencies too; mount them here so sec_nvm never
      # has to wait for the module property either. Idempotent: the trigger blocks
      # below repeat the same mounts and init treats an already-mounted fs as EBUSY.
      mkdir /persist 0771 system system
      mkdir /mnt/vendor/persist 0660 system system
      mkdir /mnt/vendor/spunvm 0660 system system
+     wait /dev/block/bootdevice/by-name/persist 3
      mount ext4 /dev/block/bootdevice/by-name/persist /persist
      mount none /persist /mnt/vendor/persist bind
      chown root system /mnt/vendor/persist
@@ -211,6 +224,7 @@ on fs
     # vfat parser rejects an unknown "rw" token with EINVAL (dmesg:
     # "mount vfat ... /mnt/vendor/spunvm rw,... failed: Invalid argument").
     # vfat is mounted read-write by default anyway.
+    wait /dev/block/bootdevice/by-name/spunvm 3
     mount vfat /dev/block/bootdevice/by-name/spunvm /mnt/vendor/spunvm uid=1000,gid=1000,fmask=0007,dmask=0007
      # dma_heap perms again: nodes are guaranteed to exist once the heaps are
      # probed (early-init attempt above can race ueventd coldboot).
@@ -243,6 +257,7 @@ on fs
      start vendor.boot-qti
      start vendor.qti.vibrator
      start vendor.health-default
+     start gugu_adsp_bringup
      start gugu_wifi_bringup
      # The script waits for /dev/spcom itself (created when spcom.ko is insmodded
      # by TWRP), so starting it here is safe and overlaps with module loading.
@@ -265,51 +280,24 @@ on property:twrp.spu.requested=1
 
 # ---- primary trigger: TWRP kernel_module_loader loaded spcom.ko/spss_utils.ko ----
 on property:twrp.modules.loaded=true
-     # Mounts already done at on-fs time (EBUSY on repeat is harmless); only
-     # the service starts remain here.
-     #
-     # keymint is deliberately NOT started here. Both keymint HALs need the
-     # sp_keymaster TA, which only exists after spdaemon has loaded the SPU
-     # apps; started any earlier they die and init spends their restart budget.
-     # fox_spu_bringup.sh brings them up once the TA is proven alive and lets
-     # them register before TWRP re-runs its decrypt pass.
-     # v1.5 log: starting keymint here as well produced two stop/start rounds
-     # within 0.3 s and the decrypt landed inside that window - keystore2 got
-     # TRANSACTION_FAILED from keymint, vold reported VALUE_CORRUPTED (4).
      start vendor.qti.vibrator
-     write /sys/class/remoteproc/remoteproc0/state start
-     wait /sys/class/power_supply/battery 3
-
+     start gugu_adsp_bringup
      start vendor.qseecomd
      start vendor.minkdaemon
      start vendor.health-default
      start vendor.boot-qti
      start gugu_wifi_bringup
-
-     # The SPU chain needs a strict order and retries, so it runs from a script:
-     #   sec_nvm -> wait for its spcom channels -> spdaemon (retry 3x) ->
-     #   keymint-spu / gatekeeper_spu / weaver
-     # Starting these directly here races persist and leaves spdaemon dead
-     # ("going to sleep for a day") with every weaver read blocking forever.
      start fox_spu_bringup
 
 # ---- fallback trigger: same command list, init is idempotent ----
 on property:twrp.spu.fallback=true
-     # Mounts already done at on-fs time; just start the chain in case the
-     # modules.loaded property never fired. Idempotent repeats are harmless.
-     # keymint is left to fox_spu_bringup.sh (see the comment above).
      start vendor.qti.vibrator
-     write /sys/class/remoteproc/remoteproc0/state start
-     wait /sys/class/power_supply/battery 3
-
+     start gugu_adsp_bringup
      start vendor.qseecomd
      start vendor.minkdaemon
      start vendor.health-default
      start vendor.boot-qti
      start gugu_wifi_bringup
-
-     # Same script trigger as above; init treats a repeated start of a running
-     # oneshot as a no-op.
      start fox_spu_bringup
 
 on property:ro.crypto.state=encrypted && property:ro.boot.dynamic_partitions=true

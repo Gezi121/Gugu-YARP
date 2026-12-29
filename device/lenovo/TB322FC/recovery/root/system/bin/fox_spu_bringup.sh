@@ -125,14 +125,16 @@ else
     echo "firmware not up yet on ${FW_DEV}; retrying while we wait for spcom"
 fi
 
-# 0c) Ensure ADSP remoteproc0 (PMIC / battery capacity / dual-cell MM8013 qcom-battery) is running
-if [ -r /sys/class/remoteproc/remoteproc0/state ]; then
-    adsp_st=$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null)
-    if [ "$adsp_st" = "offline" ]; then
-        echo start > /sys/class/remoteproc/remoteproc0/state 2>/dev/null || true
-        echo "started ADSP remoteproc0 (was offline -> $(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null))"
-    fi
-fi
+# 0c) Ensure ADSP remoteproc (matched by name *adsp*, works on BOTH 6.6 remoteproc0 and
+#     6.18 remoteproc1!) is started asynchronously so we NEVER block SPU/decrypt bring-up!
+(
+    for rp in /sys/class/remoteproc/remoteproc*; do
+        if grep -qi adsp "$rp/name" 2>/dev/null && [ "$(cat "$rp/state" 2>/dev/null)" = "offline" ]; then
+            echo start > "$rp/state" 2>/dev/null || true
+            echo "async started ADSP ($rp -> $(cat "$rp/state" 2>/dev/null))" >>"$LOG"
+        fi
+    done
+) &
 
 # 0d) Fast-path SPU kernel modules: load spss_utils.ko + spcom.ko right away so /dev/spcom
 #     appears in <1s (eliminates 16s wait for TWRP's 493-module scan). On custom/6.18 kernels
@@ -186,53 +188,57 @@ if [ $have_rpmb -eq 0 ]; then
     echo "WARN: /firmware/image/spu_rpmb.mbn still missing (continuing)"
 fi
 
-# 2) persist must be mounted before sec_nvm starts.
+# 2) persist must be mounted (real ext4, NEVER a bogus rootfs bind-mount!) before sec_nvm starts.
 #    Mount at /persist and bind to /mnt/vendor/persist: TWRP's partition setup
 #    unmounts the vendor additional.fstab path, so the bind target is the
 #    stable one. /persist itself is not managed by TWRP.
 i=0
-while [ $i -lt 40 ]; do
-    if ! grep -q " /mnt/vendor/persist " /proc/mounts; then
-        mkdir -p /persist /mnt/vendor/persist
-        if ! grep -q " /persist " /proc/mounts; then
-            mount -t ext4 /dev/block/bootdevice/by-name/persist /persist
-        fi
-        mount -o bind /persist /mnt/vendor/persist
+while [ $i -lt 80 ]; do
+    # Guard against stale rootfs bind-mount if on-fs raced ueventd before by-name/persist existed
+    if grep -q " /mnt/vendor/persist rootfs " /proc/mounts; then
+        echo "WARN: /mnt/vendor/persist was bound to rootfs; unmounting to mount real ext4 persist"
+        umount /mnt/vendor/persist 2>/dev/null || umount -l /mnt/vendor/persist 2>/dev/null || true
     fi
-    # persist root inode is 0660 on this firmware: without +x sec_nvm (user
-    # system) cannot traverse it and loops on "secnvm not exist". toybox chown
-    # takes OWNER[:GROUP] first, so the uid:gid form is the one that works.
-    # (The relabel is init's job; restorecon_recursive is an init builtin and
-    # does not exist as a shell command.)
-    chown 0:1000 /persist /mnt/vendor/persist 2>/dev/null
-    chmod 0771 /persist /mnt/vendor/persist 2>/dev/null
-    # If init's mkdir ran while persist was not mounted yet, those directories
-    # landed in the ramdisk tmpfs and disappear under our own mount. Re-create
-    # them here, after the mount/bind, so sec_nvm never sees an empty persist -
-    # a unit whose persist was never initialised (fresh flash, restored backup)
-    # would otherwise loop on "secnvm not exist" forever.
-    for d in secnvm spudc iar_db; do
-        if [ ! -d "/mnt/vendor/persist/$d" ]; then
-            mkdir "/mnt/vendor/persist/$d" 2>/dev/null
-            chown 0:1000 "/mnt/vendor/persist/$d" 2>/dev/null
-            chmod 0770 "/mnt/vendor/persist/$d" 2>/dev/null
+    if ! grep -q " /mnt/vendor/persist ext4 " /proc/mounts; then
+        mkdir -p /persist /mnt/vendor/persist
+        if ! grep -q " /persist ext4 " /proc/mounts; then
+            mount -t ext4 /dev/block/bootdevice/by-name/persist /persist 2>/dev/null || \
+                mount -t ext4 /dev/block/by-name/persist /persist 2>/dev/null || true
         fi
-    done
-    if [ -d /mnt/vendor/persist/secnvm ]; then break; fi
-    sleep 1
+        if grep -q " /persist ext4 " /proc/mounts; then
+            mount -o bind /persist /mnt/vendor/persist 2>/dev/null || true
+        fi
+    fi
+    if grep -q " /mnt/vendor/persist ext4 " /proc/mounts; then
+        # persist root inode is 0660 on this firmware: without +x sec_nvm (user
+        # system) cannot traverse it and loops on "secnvm not exist". toybox chown
+        # takes OWNER[:GROUP] first, so the uid:gid form is the one that works.
+        chown 0:1000 /persist /mnt/vendor/persist 2>/dev/null
+        chmod 0771 /persist /mnt/vendor/persist 2>/dev/null
+        for d in secnvm spudc iar_db; do
+            if [ ! -d "/mnt/vendor/persist/$d" ]; then
+                mkdir "/mnt/vendor/persist/$d" 2>/dev/null
+                chown 0:1000 "/mnt/vendor/persist/$d" 2>/dev/null
+                chmod 0770 "/mnt/vendor/persist/$d" 2>/dev/null
+            fi
+        done
+        if [ -d /mnt/vendor/persist/secnvm ]; then break; fi
+    fi
+    usleep 250000 2>/dev/null || sleep 1
     i=$((i+1))
 done
-if [ -d /mnt/vendor/persist/secnvm ]; then
-    echo "persist/secnvm ready after ${i}s"
+if grep -q " /mnt/vendor/persist ext4 " /proc/mounts && [ -d /mnt/vendor/persist/secnvm ]; then
+    echo "persist/secnvm ready (ext4) after $((i/4))s"
 else
-    echo "WARN: persist/secnvm still missing after 40s"
+    echo "WARN: real ext4 persist/secnvm still missing after $((i/4))s"
 fi
 
 # 3) spunvm (spdaemon IAR db target). uid/gid 1000 + permissive mask: the stock
 #    mount is root-only and `system` cannot create its database there.
-if ! grep -q " /mnt/vendor/spunvm " /proc/mounts; then
+if ! grep -q " /mnt/vendor/spunvm vfat " /proc/mounts; then
     mkdir -p /mnt/vendor/spunvm
-    mount -t vfat -o rw,uid=1000,gid=1000,fmask=0007,dmask=0007 /dev/block/bootdevice/by-name/spunvm /mnt/vendor/spunvm
+    mount -t vfat -o rw,uid=1000,gid=1000,fmask=0007,dmask=0007 /dev/block/bootdevice/by-name/spunvm /mnt/vendor/spunvm 2>/dev/null || \
+        mount -t vfat -o rw,uid=1000,gid=1000,fmask=0007,dmask=0007 /dev/block/by-name/spunvm /mnt/vendor/spunvm 2>/dev/null || true
 fi
 
 # 4) sec_nvm. spdaemon blocks on nvm_ready itself (30 s budget) and retries

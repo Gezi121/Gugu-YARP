@@ -3,7 +3,7 @@
 > **目标设备**：联想拯救者 Y700 四代（`TB322FC` / `elden` / SM8750P，8.8" `1904×3040` @ `120 FPS`）  
 > **构建日期**：2026-12-29  
 > **构建目标**：`twrp_TB322FC-bp2a-eng` (`recoveryimage`)  
-> **验证范围**：已完成 **5 阶段离线 ARM64 全量审计 + 真机（锁 BL 绿锁 · Android 17 / Linux 6.18.70）全功能实机刷入验收与三轮回归修复**。
+> **验证范围**：已完成 **5 阶段离线 ARM64 全量审计 + 真机（锁 BL 绿锁 · Android 17 / Linux 6.18.70 & Linux 6.6.139 双内核）全功能实机刷入验收与四轮回归修复**。
 
 ---
 
@@ -13,9 +13,9 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `46548141ea9e32b32dfa1d9ddccf8d68070cc9218241b6acc2e4f219466ef772` |
-| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 55,924,933 B / 53.33 MiB`) |
-| **Ramdisk 压缩** | LZ4（解压后 `120,704,768 B`，共计 `959` 个文件） |
+| **SHA-256** | `7624f152edd567a0d494c6379bb205a598e49333dc20aace5f197e5cb0115b4d` |
+| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 57,605,722 B / 54.94 MiB`) |
+| **Ramdisk 压缩** | LZ4（共计 `968` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
 | **通用 SPL 覆盖** | `os_version = 99.87.36` · `security_patch = 2099-12-31`（跨 A16 / A17 免 KeyMint 降级报错） |
 
@@ -40,18 +40,18 @@
 ```text
 Footer version:           1.0
 Image size:               104857600 bytes
-Original image size:      55930880 bytes
+Original image size:      57610240 bytes
 Public key (sha1):        2597c218aae470a130f61162feaae70afd97f011
 Algorithm:                SHA256_RSA4096
 Rollback Index:           1
 Partition Name:           recovery
 Hash Algorithm:           sha256
-Digest:                   ea479ace4dfa62062581f2f43a050e9d62767016f4fcb52bd39b4562614acd3f
+Digest:                   aa87bfccce90603a17d6f989bb555e9ccf5f5cf303f0e73806db676ab011eb33
 Prop: com.android.build.boot.os_version -> '99.87.36'
 Prop: com.android.build.boot.security_patch -> '2099-12-31'
 
 vbmeta: Successfully verified footer and SHA256_RSA4096 vbmeta struct in recovery.img
-recovery: Successfully verified sha256 hash of recovery.img for image of 55930880 bytes
+recovery: Successfully verified sha256 hash of recovery.img for image of 57610240 bytes
 ```
 
 ### 审计 2 & 3：LZ4 Ramdisk 解包与关键文件/特征码核查
@@ -105,14 +105,14 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5593088
 
 ---
 
-## 5. 真机实测全功能验收记录（TB322FC 锁 BL 绿锁 · Android 17 / Linux 6.18.70）
+## 5. 真机实测全功能验收记录（TB322FC 锁 BL 绿锁 · Linux 6.6.139 & 6.18.70 双内核）
 
-> 实机环境：联想拯救者 Y700 四代（`TB322FC`，`flash.locked=1`，`verifiedbootstate=green`，Android 17 / Linux 6.18.70）。以下每一项均已在真机上刷入并逐项实测通过：
+> 实机环境：联想拯救者 Y700 四代（`TB322FC`，`flash.locked=1`，`verifiedbootstate=green`，实测覆盖 **Linux 6.18.70** 与 **Linux 6.6.139** 双内核）。以下每一项均已在真机上刷入并逐项实测通过：
 
 | 验收项 | 实测结果 | 实测关键数据 / 修复要点 |
 | :--- | :---: | :--- |
-| **锁 BL 绿锁直启 & 系统回切** | **PASS** | `recovery_a` 与现行 `vbmeta_a` 链式公钥精确匹配（`loc=1, key=2597c218`），全分区 SHA-256 回读一致；回切 Android 17 正常绿锁启动 |
-| **A17 全自动解密与速度** | **PASS** | 跳过已全部加载的 `/vendor` 挂载卸载并保护 TEE/SPU 守护进程免受误杀（`Killing pid = 0`）；连续两次重启均零重启一次解密（`Starting TWRP = 1`），`fox_spu_bringup` 耗时 `2s`，`prepdecrypt` 仅 **`5.22s`**，实机重启到完整进入桌面仅 **`13.9s`** |
+| **锁 BL 绿锁直启 & 双内核兼容** | **PASS** | `recovery_a` 与现行 `vbmeta_a` 链式公钥精确匹配（`loc=1, key=2597c218`），全分区 SHA-256 回读一致；消除 `init.recovery.qcom.rc` `on fs` 同步拉起 ADSP 引发的 **6.6 内核 72 秒卡一屏死锁**（拆分为独立异步服务 `system/bin/gugu_adsp_bringup.sh` 按 `*adsp*` 名称自适应匹配 `remoteproc0/1`），6.6.139 实机 `adsp.mdt` 加载耗时从 `61,661ms` 超时降至 **`2.5ms` / `1.67s` 就绪**，亮屏时间从 `72.75s` 骤降至 **`6.99s`**（提速超 10 倍） |
+| **A17 全自动解密与速度（6.6 & 6.18 双内核）** | **PASS** | 跳过已加载的 `/vendor` 挂载卸载并保护 TEE/SPU 守护进程免误杀（`Killing pid = 0`）；`on fs` 增加 `by-name/{modem,persist,spunvm}` 等待且 `fox_spu_bringup.sh` 严格校验真 `ext4` `/mnt/vendor/persist` 杜绝 `rootfs` 误绑竞态；6.18.70 与 6.6.139 均实测零重启一次解密（`Starting TWRP = 1`，`fox_spu_bringup = 2~3s`，`/sdcard` 完整可读） |
 | **纯净无配置首启（中文 + 北京时间）** | **PASS** | 删除 `.twrp_settings` 零配置首启直接呈现 100% 简体中文界面与 24 小时制北京时间（`TAIST-8` UTC+8，`tw_military_time=true`） |
 | **原生 120Hz 高刷与交互流畅度** | **PASS** | `Display Mode 0: 1904 x 3040 @ 120 FPS`，`LV_DEF_REFR_PERIOD = 8`，`twrp.perf.uclamp_min 768`；GitHub 修补页多仓切换 `87~106ms`（含 USB ADB 往返） |
 | **子页面左上角返回按钮 + 实时开关** | **PASS** | 全子页面默认显示圆形 `<` 返回键并实测点击顺滑返回首页；`设置 -> 通用设置 -> 子页面左上角显示返回按钮` 实测实时隐藏/恢复生效 |
@@ -130,7 +130,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5593088
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 46548141ea9e32b32dfa1d9ddccf8d68070cc9218241b6acc2e4f219466ef772）
+# 1. 核对校验值（应为 7624f152edd567a0d494c6379bb205a598e49333dc20aace5f197e5cb0115b4d）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）
