@@ -13,8 +13,8 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `3d15063afe3d6169b416a88284c1dffdbcb11ba9ee4aee38ec2b009f917e90f8` |
-| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 57,606,714 B / 54.94 MiB`) |
+| **SHA-256** | `4c3bcd7ff5cdbd11f48c14c6e4b6287a160d1aef9b49ea45e1523bbe88d7c690` |
+| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `ramdisk_size = 57,607,988 B / 54.94 MiB`) |
 | **Ramdisk 压缩** | LZ4（共计 `968` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
 | **通用 SPL 覆盖** | `os_version = 99.87.36` · `security_patch = 2099-12-31`（跨 A16 / A17 免 KeyMint 降级报错） |
@@ -46,7 +46,7 @@ Algorithm:                SHA256_RSA4096
 Rollback Index:           1
 Partition Name:           recovery
 Hash Algorithm:           sha256
-Digest:                   aff70c7c9a59523a24d9961957d81c5b0625c429d51391e0661280e2689fc13c
+Digest:                   9eb6e5f25851ba5cdc21fe4e6ff84bf955163ae2e878f3ea8f7f7add805e1444
 Prop: com.android.build.boot.os_version -> '99.87.36'
 Prop: com.android.build.boot.security_patch -> '2099-12-31'
 
@@ -122,7 +122,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5761433
 | **AVB 防爆红护盾 & ARB 检测** | **PASS** | `gugu_avb scan _a` 7/7 `SAFE_GREEN`，兼容旧版 ABL 识别与防回滚索引解析正常；链式与非链式重签均通过 `verify-pair` |
 | **9008 压缩包转卡刷 & 分区打包** | **PASS** | 未解压 `.zip` 9008 包自动识别解压并生成可刷 ZIP64；`gugu_edl pack-parts` 实机打包 `boot + vbmeta`（96 MiB）并通过 AVB 校验 |
 | **Y700 序列号检测与安全备份** | **PASS** | 原厂健康 `persist`（无 `.sn.bin`）正确显示 `序列号正常 (INTACT)` 零误报；只读备份 `devinfo.img` + `manifest.txt` 成功 |
-| **通用 ADB 投屏（scrcpy / 紫罗兰 / 联想工具箱）** | **PASS** | `adbd --device_banner=device` 上线即识别为通用 `device`；修复 `scrcpy 2.4+` 默认开启音频时 `audio_fd` 过早关闭竞态、静止屏首帧缓存与早启连接重试；已用 `LenovoPadTools`/`紫罗兰` 内置 `scrcpy 2.4`（**默认开启音频，无 `--no-audio`**）在**静止首页**与**刚进 REC** 两个场景下双双 `ExitCode=0` 零报错直连并录制 3.89 MB / 5.00 MB H.264 视频流，`screencap -p`/`input`/`wm`/VNC `:5900` 全通 |
+| **通用 ADB 投屏（scrcpy / 紫罗兰 / 联想工具箱）** | **PASS** | `adbd --device_banner=device` 上线即识别为通用 `device`；修复 `scrcpy 2.4+` 默认开启音频时 `audio_fd` 过早关闭竞态、静止屏首帧缓存与早启连接重试；升级为 **精确 `2×2` 盒式抗锯齿均值降采样（`952×1520`）+ 像素中心对齐双线性 / 面积盒式滤波重采样**，默认流分辨率由 `480×768` 提升至 **`800×1280`**（最高 `960×1536`，H.264 Level `4.2`），彻底消除小字断笔/压缩糊字；`screencap -p`/`input`/`wm`/VNC `:5900` 全通 |
 | **崩溃日志抓取（`pstore`）** | **PASS** | 开机自动抢救 `ramoops` 崩溃日志，一键打包输出至 `/sdcard/Gugu-YARP/logs/` |
 
 ---
@@ -130,7 +130,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5761433
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 3d15063afe3d6169b416a88284c1dffdbcb11ba9ee4aee38ec2b009f917e90f8）
+# 1. 核对校验值（应为 4c3bcd7ff5cdbd11f48c14c6e4b6287a160d1aef9b49ea45e1523bbe88d7c690）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）

@@ -29,8 +29,8 @@ namespace {
 
 constexpr uint16_t kCastPort = 27183;
 constexpr uint16_t kVncPort = 5900;
-constexpr int kMaxStreamShortSide = 480;
-constexpr int kMaxVncShortSide = 480;
+constexpr int kMaxStreamShortSide = 960;
+constexpr int kMaxVncShortSide = 600;
 constexpr int kMaxActiveClients = 16;
 
 struct CastState {
@@ -239,6 +239,90 @@ void serve_snap(int cfd, bool raw_bgra) {
   }
 }
 
+void resample_rgb24_hq(const uint8_t* src, int sw, int sh, uint8_t* dst, int dw, int dh) {
+  if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+  if (sw == dw && sh == dh) {
+    std::memcpy(dst, src, static_cast<size_t>(dw) * dh * 3);
+    return;
+  }
+  // Downscaling by >= 1.5x in either axis: exact area box average over [x0..x1) x [y0..y1)
+  // so thin CJK font strokes are NEVER dropped even when PC tool requests small max_size.
+  if (sw * 2 >= dw * 3 || sh * 2 >= dh * 3) {
+    for (int y = 0; y < dh; ++y) {
+      int y0 = static_cast<int>((static_cast<int64_t>(y) * sh) / dh);
+      int y1 = static_cast<int>((static_cast<int64_t>(y + 1) * sh + dh - 1) / dh);
+      if (y1 <= y0) y1 = y0 + 1;
+      if (y1 > sh) y1 = sh;
+      uint8_t* drow = dst + static_cast<size_t>(y) * dw * 3;
+      for (int x = 0; x < dw; ++x) {
+        int x0 = static_cast<int>((static_cast<int64_t>(x) * sw) / dw);
+        int x1 = static_cast<int>((static_cast<int64_t>(x + 1) * sw + dw - 1) / dw);
+        if (x1 <= x0) x1 = x0 + 1;
+        if (x1 > sw) x1 = sw;
+        uint32_t sr = 0, sg = 0, sb = 0, cnt = 0;
+        for (int sy = y0; sy < y1; ++sy) {
+          const uint8_t* srow = src + static_cast<size_t>(sy) * sw * 3;
+          for (int sx = x0; sx < x1; ++sx) {
+            sr += srow[sx * 3 + 0];
+            sg += srow[sx * 3 + 1];
+            sb += srow[sx * 3 + 2];
+            ++cnt;
+          }
+        }
+        const uint32_t half = cnt >> 1;
+        drow[x * 3 + 0] = static_cast<uint8_t>((sr + half) / cnt);
+        drow[x * 3 + 1] = static_cast<uint8_t>((sg + half) / cnt);
+        drow[x * 3 + 2] = static_cast<uint8_t>((sb + half) / cnt);
+      }
+    }
+    return;
+  }
+
+  // Pixel-center-aligned 8-bit fixed-point bilinear interpolation (crisp, zero stroke holes).
+  std::vector<int> x0_lut(static_cast<size_t>(dw));
+  std::vector<int> x1_lut(static_cast<size_t>(dw));
+  std::vector<int> wx_lut(static_cast<size_t>(dw));
+  for (int x = 0; x < dw; ++x) {
+    int64_t fx256 = ((static_cast<int64_t>(x) * 2 + 1) * sw * 256) / (2 * dw) - 128;
+    if (fx256 < 0) fx256 = 0;
+    const int64_t max_fx = static_cast<int64_t>(sw - 1) * 256;
+    if (fx256 > max_fx) fx256 = max_fx;
+    int x0 = static_cast<int>(fx256 >> 8);
+    int x1 = std::min(x0 + 1, sw - 1);
+    x0_lut[x] = x0 * 3;
+    x1_lut[x] = x1 * 3;
+    wx_lut[x] = static_cast<int>(fx256 & 255);
+  }
+
+  for (int y = 0; y < dh; ++y) {
+    int64_t fy256 = ((static_cast<int64_t>(y) * 2 + 1) * sh * 256) / (2 * dh) - 128;
+    if (fy256 < 0) fy256 = 0;
+    const int64_t max_fy = static_cast<int64_t>(sh - 1) * 256;
+    if (fy256 > max_fy) fy256 = max_fy;
+    int y0 = static_cast<int>(fy256 >> 8);
+    int y1 = std::min(y0 + 1, sh - 1);
+    const int wy = static_cast<int>(fy256 & 255);
+    const int iwy = 256 - wy;
+    const uint8_t* r0 = src + static_cast<size_t>(y0) * sw * 3;
+    const uint8_t* r1 = src + static_cast<size_t>(y1) * sw * 3;
+    uint8_t* drow = dst + static_cast<size_t>(y) * dw * 3;
+    for (int x = 0; x < dw; ++x) {
+      const int o0 = x0_lut[x];
+      const int o1 = x1_lut[x];
+      const int wx = wx_lut[x];
+      const int iwx = 256 - wx;
+      const int w00 = iwx * iwy;
+      const int w10 = wx * iwy;
+      const int w01 = iwx * wy;
+      const int w11 = wx * wy;
+      for (int c = 0; c < 3; ++c) {
+        int v = r0[o0 + c] * w00 + r0[o1 + c] * w10 + r1[o0 + c] * w01 + r1[o1 + c] * w11;
+        drow[x * 3 + c] = static_cast<uint8_t>((v + 32768) >> 16);
+      }
+    }
+  }
+}
+
 void serve_sub_rgb(int cfd, int req_w, int req_h) {
   struct StreamGuard {
     StreamGuard() { g_cast.stream_clients.fetch_add(1, std::memory_order_relaxed); }
@@ -287,18 +371,8 @@ void serve_sub_rgb(int cfd, int req_w, int req_h) {
     }
     if (sw <= 0 || sh <= 0 || src_rgb.empty()) continue;
 
-    // Nearest-neighbor resample from rgb_downscaled (sw x sh) to requested (req_w x req_h)
-    for (int y = 0; y < req_h; ++y) {
-      int sy = static_cast<int>((static_cast<int64_t>(y) * sh) / req_h);
-      const uint8_t* srow = src_rgb.data() + static_cast<size_t>(sy) * sw * 3;
-      uint8_t* drow = scaled_rgb.data() + static_cast<size_t>(y) * req_w * 3;
-      for (int x = 0; x < req_w; ++x) {
-        int sx = static_cast<int>((static_cast<int64_t>(x) * sw) / req_w);
-        drow[x * 3 + 0] = srow[sx * 3 + 0];
-        drow[x * 3 + 1] = srow[sx * 3 + 1];
-        drow[x * 3 + 2] = srow[sx * 3 + 2];
-      }
-    }
+    // High-quality anti-aliased resample (box-area / bilinear) from 2x2-averaged rgb_downscaled
+    resample_rgb24_hq(src_rgb.data(), sw, sh, scaled_rgb.data(), req_w, req_h);
 
     uint8_t hdr[28];
     std::memcpy(hdr, "GRGB", 4);
@@ -635,16 +709,16 @@ void serve_vnc_client(int cfd) {
       }
 
       const int bytes_pp = (pf.bpp == 16) ? 2 : 4;
+      std::vector<uint8_t> vnc_rgb(static_cast<size_t>(vnc_w) * vnc_h * 3);
+      resample_rgb24_hq(rgb_copy.data(), sw, sh, vnc_rgb.data(), vnc_w, vnc_h);
       pix_buf.resize(static_cast<size_t>(vnc_w) * vnc_h * bytes_pp);
       for (int y = 0; y < vnc_h; ++y) {
-        int sy = std::min(sh - 1, (y * sh) / vnc_h);
-        const uint8_t* srow = rgb_copy.data() + static_cast<size_t>(sy) * sw * 3;
+        const uint8_t* srow = vnc_rgb.data() + static_cast<size_t>(y) * vnc_w * 3;
         uint8_t* drow = pix_buf.data() + static_cast<size_t>(y) * vnc_w * bytes_pp;
         for (int x = 0; x < vnc_w; ++x) {
-          int sx = std::min(sw - 1, (x * sw) / vnc_w);
-          uint32_t R = srow[sx * 3 + 0];
-          uint32_t G = srow[sx * 3 + 1];
-          uint32_t B = srow[sx * 3 + 2];
+          uint32_t R = srow[x * 3 + 0];
+          uint32_t G = srow[x * 3 + 1];
+          uint32_t B = srow[x * 3 + 2];
           uint32_t rv = (pf.red_max == 255) ? R : (R * pf.red_max / 255);
           uint32_t gv = (pf.green_max == 255) ? G : (G * pf.green_max / 255);
           uint32_t bv = (pf.blue_max == 255) ? B : (B * pf.blue_max / 255);
@@ -798,7 +872,7 @@ void gugu_adb_cast_start(int fb_width, int fb_height) {
     g_cast.fb_w = fb_width;
     g_cast.fb_h = fb_height;
     int short_side = std::min(fb_width, fb_height);
-    g_cast.scale = std::max(1, short_side / kMaxStreamShortSide);
+    g_cast.scale = std::max(1, (short_side + kMaxStreamShortSide - 1) / kMaxStreamShortSide);
     g_cast.out_w = std::max(1, fb_width / g_cast.scale);
     g_cast.out_h = std::max(1, fb_height / g_cast.scale);
     g_cast.rgb_downscaled.assign(static_cast<size_t>(g_cast.out_w) * g_cast.out_h * 3, 0);
@@ -864,7 +938,7 @@ void gugu_adb_cast_submit_bgra(const uint8_t* bgra, int width, int height) {
     g_cast.fb_w = width;
     g_cast.fb_h = height;
     int short_side = std::min(width, height);
-    g_cast.scale = std::max(1, short_side / kMaxStreamShortSide);
+    g_cast.scale = std::max(1, (short_side + kMaxStreamShortSide - 1) / kMaxStreamShortSide);
     g_cast.out_w = std::max(1, width / g_cast.scale);
     g_cast.out_h = std::max(1, height / g_cast.scale);
     g_cast.rgb_downscaled.resize(static_cast<size_t>(g_cast.out_w) * g_cast.out_h * 3);
@@ -873,15 +947,55 @@ void gugu_adb_cast_submit_bgra(const uint8_t* bgra, int width, int height) {
   const int ow = g_cast.out_w;
   const int oh = g_cast.out_h;
   uint8_t* dst = g_cast.rgb_downscaled.data();
-  for (int y = 0; y < oh; ++y) {
-    const uint8_t* src_row = bgra + static_cast<size_t>(y * s) * width * 4;
-    uint8_t* dst_row = dst + static_cast<size_t>(y) * ow * 3;
-    for (int x = 0; x < ow; ++x) {
-      const uint8_t* px = src_row + static_cast<size_t>(x * s) * 4;
-      // BGRA8888 -> RGB24
-      dst_row[x * 3 + 0] = px[2];
-      dst_row[x * 3 + 1] = px[1];
-      dst_row[x * 3 + 2] = px[0];
+  const size_t src_stride = static_cast<size_t>(width) * 4;
+  if (s == 1) {
+    for (int y = 0; y < oh; ++y) {
+      const uint8_t* src_row = bgra + static_cast<size_t>(y) * src_stride;
+      uint8_t* dst_row = dst + static_cast<size_t>(y) * ow * 3;
+      for (int x = 0; x < ow; ++x) {
+        dst_row[x * 3 + 0] = src_row[x * 4 + 2];
+        dst_row[x * 3 + 1] = src_row[x * 4 + 1];
+        dst_row[x * 3 + 2] = src_row[x * 4 + 0];
+      }
+    }
+  } else if (s == 2) {
+    // Fast exact 2x2 box-filter average (BGRA8888 -> RGB24): preserves every thin CJK stroke!
+    for (int y = 0; y < oh; ++y) {
+      const uint8_t* r0 = bgra + static_cast<size_t>(y * 2) * src_stride;
+      const uint8_t* r1 = r0 + src_stride;
+      uint8_t* dst_row = dst + static_cast<size_t>(y) * ow * 3;
+      for (int x = 0; x < ow; ++x) {
+        const size_t o0 = static_cast<size_t>(x * 2) * 4;
+        const size_t o1 = o0 + 4;
+        dst_row[x * 3 + 0] =
+            static_cast<uint8_t>((r0[o0 + 2] + r0[o1 + 2] + r1[o0 + 2] + r1[o1 + 2] + 2) >> 2);
+        dst_row[x * 3 + 1] =
+            static_cast<uint8_t>((r0[o0 + 1] + r0[o1 + 1] + r1[o0 + 1] + r1[o1 + 1] + 2) >> 2);
+        dst_row[x * 3 + 2] =
+            static_cast<uint8_t>((r0[o0 + 0] + r0[o1 + 0] + r1[o0 + 0] + r1[o1 + 0] + 2) >> 2);
+      }
+    }
+  } else {
+    // General s x s box-filter average
+    const uint32_t area = static_cast<uint32_t>(s * s);
+    const uint32_t half = area >> 1;
+    for (int y = 0; y < oh; ++y) {
+      uint8_t* dst_row = dst + static_cast<size_t>(y) * ow * 3;
+      for (int x = 0; x < ow; ++x) {
+        uint32_t sr = 0, sg = 0, sb = 0;
+        for (int dy = 0; dy < s; ++dy) {
+          const uint8_t* srow = bgra + static_cast<size_t>(y * s + dy) * src_stride +
+                                static_cast<size_t>(x * s) * 4;
+          for (int dx = 0; dx < s; ++dx) {
+            sr += srow[dx * 4 + 2];
+            sg += srow[dx * 4 + 1];
+            sb += srow[dx * 4 + 0];
+          }
+        }
+        dst_row[x * 3 + 0] = static_cast<uint8_t>((sr + half) / area);
+        dst_row[x * 3 + 1] = static_cast<uint8_t>((sg + half) / area);
+        dst_row[x * 3 + 2] = static_cast<uint8_t>((sb + half) / area);
+      }
     }
   }
   g_cast.last_hash = h;

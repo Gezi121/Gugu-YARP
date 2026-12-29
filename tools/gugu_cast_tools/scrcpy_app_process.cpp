@@ -206,7 +206,7 @@ std::vector<uint8_t> make_h264_sps_pps(int width, int height) {
   BitWriter sps;
   sps.put_bits(66, 8);        // profile_idc = Baseline (66)
   sps.put_bits(0xC0, 8);      // constraint_set0=1, constraint_set1=1
-  sps.put_bits(40, 8);        // level_idc = 4.0
+  sps.put_bits(42, 8);        // level_idc = 4.2 (supports up to 960x1536 / 1080p60)
   sps.put_ue(0);              // seq_parameter_set_id
   sps.put_ue(0);              // log2_max_frame_num_minus4 (frame_num = 4 bits)
   sps.put_ue(2);              // pic_order_cnt_type = 2 (no POC in slice header)
@@ -477,7 +477,9 @@ bool query_gugu_fb_size(int& fw, int& fh, int wait_ms = 3000) {
 }
 
 void compute_stream_size(int fb_w, int fb_h, int max_size, int& out_w, int& out_h) {
-  int limit = (max_size > 0) ? std::clamp(max_size, 256, 1024) : 768;
+  // Default 1280 long-side (800x1280 on TB322FC: 2.78x sharper CJK UI text than 480x768,
+  // <0.2% aspect error vs 1904x3040), allowing up to 1536 (960x1536) when requested.
+  int limit = (max_size > 0) ? std::clamp(max_size, 256, 1536) : 1280;
   double scale = static_cast<double>(limit) / static_cast<double>(std::max(fb_w, fb_h));
   if (scale > 1.0) scale = 1.0;
   out_w = std::max(16, (static_cast<int>(fb_w * scale) + 8) & ~15);
@@ -811,7 +813,8 @@ int run_scrcpy_server(const ScrcpyOptions& opt) {
       std::vector<uint8_t> nal;
       auto t0 = std::chrono::steady_clock::now();
       auto last_enc_tp = t0 - std::chrono::seconds(1);
-      const int min_interval_ms = std::max(33, 1000 / std::max(1, opt.max_fps));
+      const int base_interval = (enc_w >= 720) ? 45 : 33;
+      const int min_interval_ms = std::max(base_interval, 1000 / std::max(1, opt.max_fps));
       uint32_t frame_idx = 0;
 
       while (!g_stop.load()) {
