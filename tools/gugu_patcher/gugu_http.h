@@ -17,6 +17,7 @@ enum class MirrorMode {
 struct HttpOptions {
   int timeout_sec = 25;
   int max_redirects = 8;
+  int max_retries = 3;
   bool insecure_skip_verify = false;
   std::string proxy_url;      // optional http://host:port
   std::string ca_file;        // optional custom CA bundle path

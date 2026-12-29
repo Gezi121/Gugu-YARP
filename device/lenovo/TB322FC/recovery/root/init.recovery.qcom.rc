@@ -202,7 +202,10 @@ on property:twrp.modules.loaded=true
     start vendor.qti.vibrator
     start vendor.health-default
     start vendor.boot-qti
-    start gugu_wifi_bringup
+    # NOTE: Do NOT start gugu_wifi_bringup here! Loading 22 WLAN/IPA/CNSS2 modules and
+    # triggering cnss-peach/fs_ready right when DecryptData starts fox_spu_bringup races
+    # ueventd/GLINK/vendor_dlkm and can cause intermittent SPU decryption stalls.
+    # Wi-Fi hardware bring-up runs cleanly on-demand in twrp_wifi_backend.cpp instead.
 
 on property:vendor.sys.listeners.registered=true
     setprop sys.boot_completed 1

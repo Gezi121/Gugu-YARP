@@ -514,16 +514,42 @@ HttpResponse execute_single(const std::string& url, const HttpOptions& opts,
 
 HttpResponse execute_with_redirects(const std::string& url, const HttpOptions& opts,
                                     const std::function<bool(const uint8_t*, size_t)>& sink) {
+  // Detect if initial URL uses a GitHub proxy mirror prefix (e.g. https://gh-proxy.org/https://github.com/...)
+  std::string mirror_prefix;
+  for (const char* gh_anchor :
+       {"https://github.com/", "https://objects.githubusercontent.com/",
+        "https://raw.githubusercontent.com/"}) {
+    auto p = url.find(gh_anchor);
+    if (p != std::string::npos && p > 0) {
+      mirror_prefix = url.substr(0, p);
+      break;
+    }
+  }
+
   std::string cur = url;
   for (int hop = 0; hop <= opts.max_redirects; ++hop) {
     std::string loc;
     HttpResponse r = execute_single(cur, opts, sink, &loc);
     if (r.status_code >= 300 && r.status_code < 400 && !loc.empty()) {
       if (loc.rfind("http://", 0) == 0 || loc.rfind("https://", 0) == 0) {
-        cur = loc;
+        // Keep mirror wrapper if mirror redirected back to raw github.com / objects.githubusercontent.com
+        if (!mirror_prefix.empty() && loc.rfind(mirror_prefix, 0) != 0 &&
+            (loc.rfind("https://github.com/", 0) == 0 ||
+             loc.rfind("https://objects.githubusercontent.com/", 0) == 0)) {
+          cur = mirror_prefix + loc;
+        } else {
+          cur = loc;
+        }
       } else {
-        ParsedUrl base = parse_url(cur);
-        cur = base.scheme + "://" + base.host + (loc.front() == '/' ? loc : ("/" + loc));
+        // If mirrored request returned a relative GitHub path (e.g. /owner/repo/releases/tag/vX),
+        // resolve it against https://github.com instead of the bare mirror host!
+        if (!mirror_prefix.empty() && loc.rfind("/https://", 0) != 0 &&
+            loc.rfind("/http://", 0) != 0) {
+          cur = mirror_prefix + "https://github.com" + (loc.front() == '/' ? loc : ("/" + loc));
+        } else {
+          ParsedUrl base = parse_url(cur);
+          cur = base.scheme + "://" + base.host + (loc.front() == '/' ? loc : ("/" + loc));
+        }
       }
       continue;
     }
@@ -589,7 +615,8 @@ bool resolve_ipv4(const std::string& host, std::string* ip_out, std::string* err
 
 HttpResponse get_string(const std::string& url, const HttpOptions& opts) {
   HttpResponse last;
-  for (int attempt = 0; attempt < 3; ++attempt) {
+  const int max_try = std::max(1, opts.max_retries);
+  for (int attempt = 0; attempt < max_try; ++attempt) {
     std::string acc;
     last = execute_with_redirects(url, opts, [&](const uint8_t* data, size_t len) {
       acc.append(reinterpret_cast<const char*>(data), len);
@@ -598,7 +625,7 @@ HttpResponse get_string(const std::string& url, const HttpOptions& opts) {
     last.body = std::move(acc);
     if (last.ok()) return last;
     if (last.status_code == 403 || last.status_code == 404) break;
-    if (attempt < 2) usleep(600000);
+    if (attempt + 1 < max_try) usleep(500000);
   }
   return last;
 }
@@ -606,7 +633,8 @@ HttpResponse get_string(const std::string& url, const HttpOptions& opts) {
 HttpResponse download_file(const std::string& url, const std::string& dst_path,
                            const HttpOptions& opts) {
   HttpResponse r;
-  for (int attempt = 0; attempt < 3; ++attempt) {
+  const int max_try = std::max(1, opts.max_retries);
+  for (int attempt = 0; attempt < max_try; ++attempt) {
     std::string tmp = dst_path + ".part";
     int fd = open(tmp.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0644);
     if (fd < 0) {
@@ -637,7 +665,7 @@ HttpResponse download_file(const std::string& url, const std::string& dst_path,
     unlink(tmp.c_str());
     if (r.ok() && written == 0) r.error = "Downloaded 0 bytes";
     if (r.status_code == 404) break;
-    if (attempt < 2) usleep(800000);
+    if (attempt + 1 < max_try) usleep(700000);
   }
   return r;
 }

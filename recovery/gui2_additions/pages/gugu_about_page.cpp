@@ -209,9 +209,9 @@ void build_gugu_about_page(const gugu_about_page_options& options) {
                "Lenovo Legion Y700 Gen 4 (TB322FC / SM8750P) · Android 16 & 17 全自动 SPU 解密");
   add_divider(spec, metrics, inner_w);
   add_info_row(spec, metrics, inner_w, "Gugu-YARP 独家特性",
-               "免解 BL AVB 防爆红护盾（链式/非链式 + A17/358 迁移 + 实验性 ARB 检测）· "
-               "9008 转卡刷/直刷与分区打包 · Peach v2 Wi-Fi + GitHub 一键修补 · SN 检测与自救 · "
-               "默认 USB ADB 投屏远控与 pstore 崩溃日志抓取");
+               "免解 BL AVB 签名中心（8 分区多选同签 · 链式/非链/AOSP/自定义 + 实时状态防爆红）· "
+               "9008 转卡刷/直刷与分区打包 · Peach v2 Wi-Fi（系统免密只读同步）+ GitHub 6 步全检一键修补 · "
+               "SN 检测自救 · 双电芯熔断自检 · 默认 USB ADB 投屏与崩溃日志抓取");
 
   // 3. Upstream YARP Original Authors & Open-Source Credits Card (最下面附带 YARP 原作者及相关信息)
   gui2_components::create_section_label(body, metrics, "上游 YARP 原作者与开源致谢");

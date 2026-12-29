@@ -1381,16 +1381,28 @@ EdlResult convert_to_flashable_zip(const std::string& source_path, const Convert
         continue;
       }
       emit_log(opts.log_cb, "AVB Auto-Sign needed for " + e.base_name + ": " + pf.summary);
+      // Enforce canonical TB322FC Locked-BL topology: boot/recovery=CHAINED, init_boot/dtbo/vendor_boot=NON_CHAINED
+      const bool part_is_chained = (e.base_name == "boot" || e.base_name == "recovery");
       gugu_avb::SignOptions sopts;
-      sopts.mode = opts.sign_mode;
+      sopts.mode = part_is_chained ? gugu_avb::SignMode::CHAINED : gugu_avb::SignMode::NON_CHAINED;
       sopts.partition_name = e.base_name;
       sopts.key_pem_path = opts.key_pem_path;
       sopts.ref_image_path = e.full_path;
+      sopts.flags_override = 0;
       std::string out_img = avb_dir + "/" + e.filename;
       std::string out_vbm = avb_dir + "/vbmeta_synced.img";
-      bool need_vbm = (e.base_name != "boot" && e.base_name != "recovery") ||
-                      (opts.sign_mode == gugu_avb::SignMode::NON_CHAINED);
-      if (need_vbm) {
+      bool already_chained_aosp = false;
+      if (part_is_chained && opts.key_pem_path.empty()) {
+        auto vi = gugu_avb::inspect_image(cur_vbmeta);
+        for (const auto& d : vi.descriptors) {
+          if (d.tag == 4 && d.partition_name == e.base_name &&
+              d.public_key_sha1 == "2597c218aae470a130f61162feaae70afd97f011") {
+            already_chained_aosp = true;
+            break;
+          }
+        }
+      }
+      if (!already_chained_aosp) {
         sopts.vbmeta_in_path = cur_vbmeta;
         sopts.vbmeta_out_path = out_vbm;
       }
@@ -1537,16 +1549,27 @@ EdlResult direct_flash_9008(const std::string& source_path, const DirectFlashOpt
       if (!is_avb_critical_part(e.base_name)) continue;
       auto pf = gugu_avb::preflight_check(e.full_path, e.base_name, cur_vbmeta, e.full_path);
       if (pf.verdict == gugu_avb::PreflightVerdict::SAFE_GREEN) continue;
+      const bool part_is_chained = (e.base_name == "boot" || e.base_name == "recovery");
       gugu_avb::SignOptions sopts;
-      sopts.mode = opts.sign_mode;
+      sopts.mode = part_is_chained ? gugu_avb::SignMode::CHAINED : gugu_avb::SignMode::NON_CHAINED;
       sopts.partition_name = e.base_name;
       sopts.key_pem_path = opts.key_pem_path;
       sopts.ref_image_path = e.full_path;
+      sopts.flags_override = 0;
       std::string out_img = avb_dir + "/" + e.filename;
       std::string out_vbm = avb_dir + "/vbmeta_synced.img";
-      bool need_vbm = (e.base_name != "boot" && e.base_name != "recovery") ||
-                      (opts.sign_mode == gugu_avb::SignMode::NON_CHAINED);
-      if (need_vbm) {
+      bool already_chained_aosp = false;
+      if (part_is_chained && opts.key_pem_path.empty()) {
+        auto vi = gugu_avb::inspect_image(cur_vbmeta);
+        for (const auto& d : vi.descriptors) {
+          if (d.tag == 4 && d.partition_name == e.base_name &&
+              d.public_key_sha1 == "2597c218aae470a130f61162feaae70afd97f011") {
+            already_chained_aosp = true;
+            break;
+          }
+        }
+      }
+      if (!already_chained_aosp) {
         sopts.vbmeta_in_path = cur_vbmeta;
         sopts.vbmeta_out_path = out_vbm;
       }
@@ -1752,14 +1775,25 @@ EdlResult pack_device_partitions_to_zip(const PackPartsOptions& opts) {
         if (opts.auto_fix_avb_sign && base != "vbmeta" && base != "vbmeta_system") {
           std::string fixed_img = stage_dir + "/" + base + "_avb_fixed.img";
           std::string fixed_vbm = stage_dir + "/vbmeta_synced.img";
+          const bool part_is_chained = (base == "boot" || base == "recovery");
           gugu_avb::SignOptions sopts;
-          sopts.mode = opts.sign_mode;
+          sopts.mode = part_is_chained ? gugu_avb::SignMode::CHAINED : gugu_avb::SignMode::NON_CHAINED;
           sopts.partition_name = base;
           sopts.key_pem_path = opts.key_pem_path;
           sopts.ref_image_path = work_file;
-          if (!cur_vbmeta.empty() &&
-              ((base != "boot" && base != "recovery") ||
-               opts.sign_mode == gugu_avb::SignMode::NON_CHAINED)) {
+          sopts.flags_override = 0;
+          bool already_chained_aosp = false;
+          if (!cur_vbmeta.empty() && part_is_chained && opts.key_pem_path.empty()) {
+            auto vi = gugu_avb::inspect_image(cur_vbmeta);
+            for (const auto& d : vi.descriptors) {
+              if (d.tag == 4 && d.partition_name == base &&
+                  d.public_key_sha1 == "2597c218aae470a130f61162feaae70afd97f011") {
+                already_chained_aosp = true;
+                break;
+              }
+            }
+          }
+          if (!cur_vbmeta.empty() && !already_chained_aosp) {
             sopts.vbmeta_in_path = cur_vbmeta;
             sopts.vbmeta_out_path = fixed_vbm;
           }

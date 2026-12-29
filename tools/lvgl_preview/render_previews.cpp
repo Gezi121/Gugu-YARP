@@ -25,6 +25,7 @@
 #include "pages/gugu_sn_page.h"
 #include "pages/home_page.h"
 #include "pages/install_confirm_page.h"
+#include "pages/wifi_page.h"
 #include "shell/bottom_navigation.h"
 #include "shell/gui_shell_base.h"
 #include "shell/navigation_fade.h"
@@ -169,8 +170,8 @@ int main(int argc, char** argv) {
     opt.action_count = gui2_pages::action_definition_count();
     opt.hero_device_title = "拯救者 Y700 四代";
     opt.hero_device_subtitle = "TB322FC · SM8750P · Android 16 / 17";
-    opt.hero_slot_text = "槽位 A";
-    opt.hero_avb_text = "已保护";
+    opt.hero_slot_text = "Slot A";
+    opt.hero_avb_text = "安全绿标";
     opt.hero_avb_safe = true;
     opt.hero_decrypt_text = zh.gugu_hero_decrypted;
     opt.hero_decrypted = true;
@@ -193,8 +194,8 @@ int main(int argc, char** argv) {
     opt.action_count = gui2_pages::action_definition_count();
     opt.hero_device_title = "拯救者 Y700 四代";
     opt.hero_device_subtitle = "TB322FC · SM8750P · Android 16 / 17";
-    opt.hero_slot_text = "槽位 A";
-    opt.hero_avb_text = "已保护";
+    opt.hero_slot_text = "Slot A";
+    opt.hero_avb_text = "安全绿标";
     opt.hero_avb_safe = true;
     opt.hero_decrypt_text = zh.gugu_hero_decrypted;
     opt.hero_decrypted = true;
@@ -239,6 +240,23 @@ int main(int argc, char** argv) {
     };
     gui2_pages::build_gugu_avb_page(opt);
     render_and_dump(out_dir, "03_avb_guard_dark");
+
+    // 14. AVB Sign Center Folder 2: Real-Time TB322FC Topology & Partition Monitor!
+    auto sf_live = setup_shell(fonts, true, zh.gugu_avb_title, "", false);
+    opt.content = sf_live.content;
+    opt.active_tab = 1;
+    opt.status_banner = "当前槽位 7 个关键分区已全部通过 TB322FC 拓扑与签名终检 (SAFE_GREEN)";
+    opt.partitions = {
+        {"vbmeta_a", "拓扑与签名均安全 (AOSP 2597c218 · flags=0 · 6 项)", "安全", true, false},
+        {"vbmeta_system_a", "拓扑与签名均安全 (AOSP 2597c218 · loc=2 链匹配)", "安全", true, false},
+        {"boot_a", "Chained AVB PASS (SHA256_RSA4096 · loc=3 · 6.18)", "安全", true, false},
+        {"init_boot_a", "Inline AVB PASS (与主 vbmeta 哈希匹配 · AOSP)", "安全", true, false},
+        {"vendor_boot_a", "Inline AVB PASS (VNDRBOOT 头与主 vbmeta 匹配)", "安全", true, false},
+        {"dtbo_a", "Inline AVB PASS (DTBO 头与主 vbmeta 匹配)", "安全", true, false},
+        {"recovery_a", "Chained AVB PASS (loc=1 · Gugu-YARP 2.0.2)", "安全", true, false},
+    };
+    gui2_pages::build_gugu_avb_page(opt);
+    render_and_dump(out_dir, "14_avb_live_dark");
   }
 
   // 4. Pre-Flash AVB Red-State Warning inside Install Confirm Page
@@ -299,7 +317,7 @@ int main(int argc, char** argv) {
     opt.source_mode = 1;
     opt.custom_image_path = "/sdcard/Download/stock_init_boot.img";
     opt.chained_mode = false;
-    opt.status_text = "已就绪：SukiSU-Nova v3.0.0（匹配 android15-6.6 独立 LKM + ksud）";
+    opt.status_text = "[全检通过] SukiSU-Nova v3.0.0 · ramdisk 深检通过 · SAFE_GREEN（已安全刷入并回读复核）";
     opt.repos = {
         {"kernelsu", "KernelSU 官方版", "tiann/KernelSU", "init_boot", "v3.3.2"},
         {"sukisu", "SukiSU-Nova", "SukiSU-Nova/SukiSU-Nova", "init_boot", "v3.0.0"},
@@ -309,10 +327,12 @@ int main(int argc, char** argv) {
         {"apatch", "APatch", "bmax121/APatch", "boot", "11107"},
     };
     opt.log_lines = {
-        "[gugu_patcher] 自动识别本机内核 KMI: android15-6.6",
-        "[gugu_patcher] 通过 gh-proxy.org 获取 SukiSU-Nova v3.0.0 Release 资产",
-        "[gugu_patcher] 已匹配 ksud-aarch64-linux-android + lkm-aarch64-android15-6.6_kernelsu.ko",
-        "[gugu_avb] 非链式签名 init_boot 并同步 vbmeta_a -> SAFE_GREEN 校验通过！",
+        "[1/6] 源镜像校验通过 · 实测系统 boot 内核 KMI: android15-6.6",
+        "[2/6] 下载并校验 LKM 模块 vermagic: 6.6.89-android15-8",
+        "[3/6] 修补产物深检通过: ramdisk 深检通过 (init + kernelsu.ko)",
+        "[4/6] 非链签名 init_boot 并同步 vbmeta_a -> 交叉验签 SAFE_GREEN",
+        "[5/6] 写入 init_boot_a / vbmeta_a 并完成 SHA-256 逐字节回读校验",
+        "[6/6] 实盘 UFS 复核通过：init_boot 与 vbmeta 均为安全绿标！",
     };
     gui2_pages::build_gugu_patch_page(opt);
     render_and_dump(out_dir, "05_github_patch_dark");
@@ -491,6 +511,54 @@ int main(int argc, char** argv) {
         "[通过] 4. 双电芯在线电压：双电芯均 >= 3000 mV";
     gui2_pages::build_gugu_battery_page(opt);
     render_and_dump(out_dir, "12_battery_fuse_dark");
+  }
+
+  // 15. Wi-Fi Page with Read-Only System WifiConfigStore.xml Sync!
+  {
+    auto sf = setup_shell(fonts, true, zh.wifi_title, "", false);
+    gui2_backend::wifi_network nets[4];
+    nets[0].ssid = "Legion_5G";
+    nets[0].bssid = "aa:bb:cc:dd:ee:01";
+    nets[0].signal_dbm = -44;
+    nets[0].security = gui2_backend::wifi_security::WPA2;
+    nets[0].has_saved_cred = true;
+
+    nets[1].ssid = "咕咕工作室_WiFi6";
+    nets[1].bssid = "aa:bb:cc:dd:ee:02";
+    nets[1].signal_dbm = -53;
+    nets[1].security = gui2_backend::wifi_security::WPA3;
+    nets[1].has_saved_cred = true;
+
+    nets[2].ssid = "Office_Encrypted_5G";
+    nets[2].bssid = "aa:bb:cc:dd:ee:03";
+    nets[2].signal_dbm = -61;
+    nets[2].security = gui2_backend::wifi_security::WPA2;
+    nets[2].system_encrypted = true;
+
+    nets[3].ssid = "Guest_2.4G";
+    nets[3].bssid = "aa:bb:cc:dd:ee:04";
+    nets[3].signal_dbm = -72;
+    nets[3].security = gui2_backend::wifi_security::OPEN;
+
+    const int nidx[4] = {0, 1, 2, 3};
+    gui2_pages::wifi_page_options opt;
+    opt.content = sf.content;
+    opt.metrics = &gui2_core::ui;
+    opt.strings = &zh;
+    opt.log_font = fonts.status();
+    opt.service_running = true;
+    opt.networks = nets;
+    opt.network_count = 4;
+    opt.network_indices = nidx;
+    opt.connected_ssid = "Legion_5G";
+    auto wv = gui2_pages::build_wifi_page(opt);
+    if (wv.log.empty_label != nullptr) {
+      lv_label_set_text(
+          wv.log.empty_label,
+          "已只读同步系统 Wi-Fi（明文可用 2 / Keystore加密 1）\n"
+          "已自动免密连接 Legion_5G (IPv4 ready · DNS 223.5.5.5)");
+    }
+    render_and_dump(out_dir, "15_wifi_saved_dark");
   }
 
   fonts.shutdown();

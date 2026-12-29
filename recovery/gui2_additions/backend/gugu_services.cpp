@@ -1560,6 +1560,10 @@ void gugu_services::start_patch_and_sign(int repo_idx, int mirror_idx, bool chai
       patch_status_ = res.message;
       patch_logs_.push_back(res.message);
     }
+    if (res.ok && res.flashed) {
+      refresh_avb_status();
+      home_dirty_.store(true);
+    }
     busy_.store(false);
     dirty_.store(true);
   });
@@ -2169,16 +2173,31 @@ void gugu_services::start_battery_read() {
   if (busy_.exchange(true)) return;
   join_worker();
   worker_ = std::thread([this]() {
-    // 0. If ADSP remoteproc0 is still offline in Recovery, boot it on-demand so /sys/class/power_supply/battery
-    //    and /sys/class/qcom-battery/* appear cleanly!
+    // 0. If ADSP remoteproc is still offline in Recovery, scan remoteproc* for *adsp*
+    //    (remoteproc0 on Linux 6.6 AND remoteproc1 on Linux 6.18!) and boot it on-demand.
     if (access("/sys/class/power_supply/battery/capacity", R_OK) != 0) {
-      std::string rstate;
-      if (read_sysfs_token("/sys/class/remoteproc/remoteproc0/state", &rstate) &&
-          rstate == "offline") {
-        int rfd = open("/sys/class/remoteproc/remoteproc0/state", O_WRONLY | O_CLOEXEC);
-        if (rfd >= 0) {
-          if (write(rfd, "start\n", 6) > 0) {}
-          close(rfd);
+      DIR* rdir = opendir("/sys/class/remoteproc");
+      if (rdir != nullptr) {
+        bool started_adsp = false;
+        while (struct dirent* ent = readdir(rdir)) {
+          if (std::strncmp(ent->d_name, "remoteproc", 10) != 0) continue;
+          std::string base = std::string("/sys/class/remoteproc/") + ent->d_name;
+          std::string rname, rstate;
+          if (!read_sysfs_token((base + "/name").c_str(), &rname)) continue;
+          std::string rlow = rname;
+          std::transform(rlow.begin(), rlow.end(), rlow.begin(),
+                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+          if (rlow.find("adsp") == std::string::npos) continue;
+          if (read_sysfs_token((base + "/state").c_str(), &rstate) && rstate == "offline") {
+            int rfd = open((base + "/state").c_str(), O_WRONLY | O_CLOEXEC);
+            if (rfd >= 0) {
+              if (write(rfd, "start\n", 6) > 0) started_adsp = true;
+              close(rfd);
+            }
+          }
+        }
+        closedir(rdir);
+        if (started_adsp) {
           for (int w = 0; w < 25; ++w) {
             if (access("/sys/class/qcom-battery/fg1_produce_date", R_OK) == 0 &&
                 access("/sys/class/power_supply/battery/capacity", R_OK) == 0) {

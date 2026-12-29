@@ -137,12 +137,33 @@ chmod 0660 /dev/qseecom /dev/smcinvoke 2>/dev/null || true
 chown 1000:3031 /dev/qseecom /dev/smcinvoke 2>/dev/null || true
 
 # Optional fast-path: if spcom/spss_utils aren't loaded yet, try bundled/dlkm modules safely.
+# If still missing (e.g. kernel_module_loader skipped /vendor_dlkm), temporarily mount active-slot
+# vendor_dlkm read-only to /tmp/fox-dlkm, insmod exact SPU dependency chain, and unmount cleanly.
 if [ ! -c /dev/spcom ] || [ ! -c /dev/sp_kernel ]; then
     for mdir in /vendor/etc/spu_modules /vendor_dlkm/lib/modules /vendor/lib/modules; do
-        [ -f "$mdir/spss_utils.ko" ] && insmod "$mdir/spss_utils.ko" 2>/dev/null || true
-        [ -f "$mdir/spcom.ko" ] && insmod "$mdir/spcom.ko" 2>/dev/null || true
+        for ko in qcom_ipc_logging.ko rproc_qcom_common.ko qcom_spss.ko spss_utils.ko spcom.ko; do
+            [ -f "$mdir/$ko" ] && insmod "$mdir/$ko" 2>/dev/null || true
+        done
         [ -c /dev/spcom ] && [ -c /dev/sp_kernel ] && break
     done
+fi
+if [ ! -c /dev/spcom ] || [ ! -c /dev/sp_kernel ]; then
+    dlkm_mp=/tmp/fox-dlkm
+    mkdir -p "$dlkm_mp" 2>/dev/null || true
+    for ddev in "/dev/block/mapper/vendor_dlkm$slot" /dev/block/mapper/vendor_dlkm; do
+        [ -b "$ddev" ] || continue
+        if mount -o ro "$ddev" "$dlkm_mp" 2>/dev/null || \
+           mount -t erofs -o ro "$ddev" "$dlkm_mp" 2>/dev/null || \
+           mount -t ext4 -o ro "$ddev" "$dlkm_mp" 2>/dev/null; then
+            log "Fallback: temporarily mounted $ddev -> $dlkm_mp to load matching SPU modules"
+            for ko in qcom_ipc_logging.ko rproc_qcom_common.ko qcom_spss.ko spss_utils.ko spcom.ko; do
+                [ -f "$dlkm_mp/lib/modules/$ko" ] && insmod "$dlkm_mp/lib/modules/$ko" 2>/dev/null || true
+            done
+            umount "$dlkm_mp" 2>/dev/null || umount -l "$dlkm_mp" 2>/dev/null || true
+            break
+        fi
+    done
+    rmdir "$dlkm_mp" 2>/dev/null || true
 fi
 
 stage "SPU: waiting for kernel channels"
@@ -172,6 +193,7 @@ attempt=1
 while [ "$attempt" -le 2 ]; do
     start_svc vendor.spdaemon
     end=$(($(uptime_s) + 35))
+    reject_deadline=0
     while [ "$(uptime_s)" -lt "$end" ]; do
         pid=$(pidof spdaemon)
         if [ -n "$pid" ]; then
@@ -180,16 +202,23 @@ while [ "$attempt" -le 2 ]; do
                 ok=1
                 break
             fi
-            # V4.1: 当 SP 里已经有该应用时，加载请求会以 -11 (EAGAIN) 应答。
-            # 这不等价于失败：保持 spdaemon 运行，继续启动 HAL，由下面的 Binder
-            # 发布检查最终判定能否解密。曾经这里直接 fail，导致可用设备被误判。
-            if grep -qF 'Loading SP App [macchiato] failed' /tmp/fox_spdaemon.current; then
-                macchiato_rejected=1
+            if grep -qF 'going to sleep for a day' /tmp/fox_spdaemon.current; then
                 break
             fi
-            if grep -qF 'going to sleep for a day' /tmp/fox_spdaemon.current; then break; fi
+            # V4.1 + grace settle: 当 SP 里已经有 macchiato 时，加载请求会以 -11 (EAGAIN) 应答。
+            # 这不等价于失败；但不要立刻 break，给 spdaemon 最多 4 秒把其余 SP App（sp_keymaster /
+            # cryptoapp / weaver）加载或判定完毕进入 idle，再继续启动 HAL 并由 Binder 校验拍板！
+            if grep -qF 'Loading SP App [macchiato] failed' /tmp/fox_spdaemon.current; then
+                if [ "$macchiato_rejected" = 0 ]; then
+                    macchiato_rejected=1
+                    reject_deadline=$(($(uptime_s) + 4))
+                    log "SPU: macchiato returned -11 (already resident); waiting up to 4s for remaining SP apps to settle"
+                elif [ "$(uptime_s)" -ge "$reject_deadline" ]; then
+                    break
+                fi
+            fi
         fi
-        sleep 1
+        sleep 1.5
     done
     cat /tmp/fox_spdaemon.current 2>/dev/null
     [ "$ok" = 1 ] && break
@@ -220,14 +249,32 @@ case "$(getprop twrp.crypto.gatekeeper.selected)" in
 esac
 [ "$(getprop init.svc."$other_gatekeeper")" != running ] \
     || fail "SPU: another Gatekeeper is already registered; reboot before switching"
-for svc in vendor.keymint-spu-qti "$gatekeeper" vendor.spu_weaver vendor.keymint-qti keystore2; do
+# Step A: Start the 4 hardware HALs FIRST and wait for all 6 HAL AIDL binders to publish
+# BEFORE starting keystore2 — eliminates the cold-boot keystore2 <-> KeyMint/StrongBox race!
+for svc in vendor.keymint-spu-qti "$gatekeeper" vendor.spu_weaver vendor.keymint-qti; do
     start_svc "$svc" 10
 done
-# init.svc=running only means the process was forked. Verify actual AIDL
-# publication without making a potentially blocking secure TA call.
-# Allow up to 35s so keystore2's exponential retry backoff always settles cleanly.
+end=$(($(uptime_s) + 20))
+while ! /system/bin/fox_spu_check --hals > /tmp/fox_spu_hals 2>&1; do
+    [ "$(uptime_s)" -ge "$end" ] && {
+        cat /tmp/fox_spu_hals
+        fail "SPU: HAL AIDL registration incomplete (macchiato=$(getprop twrp.spu.macchiato); see fox_spu_hals)"
+    }
+    sleep 0.25
+done
+# Step B: Now start keystore2 with all 6 HALs already live in servicemanager!
+start_svc keystore2 10
+# Verify all 7 AIDL interfaces pass TWICE 0.5s apart so a transient crash-right-after-register
+# is never mistaken for a stable decryption stack.
 end=$(($(uptime_s) + 35))
-while ! /system/bin/fox_spu_check > /tmp/fox_spu_interfaces 2>&1; do
+while true; do
+    if /system/bin/fox_spu_check > /tmp/fox_spu_interfaces 2>&1; then
+        sleep 0.5
+        if /system/bin/fox_spu_check > /tmp/fox_spu_interfaces 2>&1; then
+            break
+        fi
+        log "WARN: fox_spu_check flickered during 0.5s stability re-check; retrying"
+    fi
     [ "$(uptime_s)" -ge "$end" ] && {
         cat /tmp/fox_spu_interfaces
         fail "SPU: AIDL registration incomplete (macchiato=$(getprop twrp.spu.macchiato); see fox_spu_interfaces)"

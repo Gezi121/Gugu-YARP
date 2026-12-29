@@ -3639,6 +3639,8 @@ static void gugu_patch_repo_cb(lv_event_t* event) {
   const auto* idx = static_cast<const int*>(lv_event_get_user_data(event));
   if (idx == nullptr) return;
   page_state.gugu_patch_repo = *idx;
+  // Auto-switch AVB signing mode per TB322FC topology: boot (AK3/APatch)=Chained, init_boot=Non-Chained!
+  page_state.gugu_patch_chained = (*idx == 4 || *idx == 5);
   navigate_to(page_kind::GUGU_PATCH, nullptr, page_transition::REPLACE);
 }
 
@@ -4230,15 +4232,22 @@ def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None
         "      if (android::base::GetProperty(\"init.svc.fox_spu_bringup\", \"\") != \"running\") {\n"
         "        android::base::SetProperty(\"twrp.spu.failed\", \"false\");\n"
         "        android::base::SetProperty(\"twrp.spu.requested\", \"0\");\n"
+        "        usleep(50000);\n"
         "      }\n"
         "      android::base::SetProperty(\"twrp.storage.ready\", \"1\");\n"
         "      android::base::SetProperty(\"twrp.spu.requested\", \"1\");\n"
         "      bool spu_done = false;\n"
+        "      bool kicked_ctl = false;\n"
         "      for (int waited_ms = 0; waited_ms < 90000; waited_ms += 100) {\n"
         "        if (android::base::GetProperty(\"twrp.spu.ready\", \"\") == \"true\" ||\n"
         "            android::base::GetProperty(\"twrp.spu.failed\", \"\") == \"true\") {\n"
         "          spu_done = true;\n"
         "          break;\n"
+        "        }\n"
+        "        if (!kicked_ctl && waited_ms == 600 &&\n"
+        "            android::base::GetProperty(\"init.svc.fox_spu_bringup\", \"\") != \"running\") {\n"
+        "          android::base::SetProperty(\"ctl.start\", \"fox_spu_bringup\");\n"
+        "          kicked_ctl = true;\n"
         "        }\n"
         "        usleep(100000);\n"
         "      }\n"

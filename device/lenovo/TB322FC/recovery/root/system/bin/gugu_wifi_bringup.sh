@@ -69,8 +69,9 @@ mount_dlkm() {
 mount_dlkm /system_dlkm system_dlkm
 mount_dlkm /vendor_dlkm vendor_dlkm
 
-# Ensure WCNSS_qcom_cfg.ini is discoverable in standard firmware search paths
-mkdir -p /vendor/firmware_mnt/wlan/qca_cld/peach_v2 /vendor/firmware/wlan/qca_cld/peach_v2 2>/dev/null || true
+# Ensure WCNSS_qcom_cfg.ini is discoverable in writable /vendor/firmware search path
+# (Never attempt mkdir inside read-only /vendor/firmware_mnt -> /firmware!)
+mkdir -p /vendor/firmware/wlan/qca_cld/peach_v2 2>/dev/null || true
 if [ -f /vendor/etc/wifi/peach_v2/WCNSS_qcom_cfg.ini ]; then
   cp /vendor/etc/wifi/peach_v2/WCNSS_qcom_cfg.ini /vendor/firmware/wlan/qca_cld/peach_v2/WCNSS_qcom_cfg.ini 2>/dev/null || true
 fi

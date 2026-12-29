@@ -76,6 +76,9 @@ struct PatchResult {
   std::string signed_vbmeta_path;
   bool vbmeta_updated = false;
   bool flashed = false;
+  bool patch_payload_verified = false;
+  bool flash_readback_verified = false;
+  std::string verify_summary;
   gugu_avb::PreflightVerdict final_verdict = gugu_avb::PreflightVerdict::DANGER_RED;
   std::string message;
 };

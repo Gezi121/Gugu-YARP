@@ -76,28 +76,37 @@ lv_obj_t* create_seg_track(lv_obj_t* parent, const gui2_core::ui_metrics& metric
 }
 
 lv_obj_t* create_seg_item(lv_obj_t* track, const gui2_core::ui_metrics& metrics, int width,
-                          int height, const char* label, bool active, lv_event_cb_t cb,
-                          const void* user_data, lv_event_cb_t guard) {
+                          int height, const char* label, bool active, bool enabled,
+                          lv_event_cb_t cb, const void* user_data, lv_event_cb_t guard) {
   lv_obj_t* item = lv_obj_create(track);
   lv_obj_set_size(item, width, height);
-  lv_obj_set_clickable(item, true);
+  lv_obj_set_clickable(item, enabled);
   lv_obj_set_style_radius(item, gui2_core::ui_px(22), LV_PART_MAIN);
-  if (active) {
+  if (!enabled) {
+    gui2_core::set_surface_style(item, lv_color_hex(metrics.dark ? 0x11131A : 0xE6E9F0), 170);
+  } else if (active) {
     gui2_core::set_surface_style(item, metrics.accent);
   } else {
     gui2_core::set_surface_style(item, lv_color_hex(0x000000), LV_OPA_TRANSP);
   }
   gui2_core::disable_scrolling(item);
-  if (guard != nullptr) lv_obj_add_event_cb(item, guard, LV_EVENT_ALL, nullptr);
-  if (cb != nullptr)
+  if (enabled && guard != nullptr) lv_obj_add_event_cb(item, guard, LV_EVENT_ALL, nullptr);
+  if (enabled && cb != nullptr)
     lv_obj_add_event_cb(item, cb, LV_EVENT_CLICKED, const_cast<void*>(user_data));
 
   lv_obj_t* lbl = lv_label_create(item);
   lv_label_set_text(lbl, label == nullptr ? "" : label);
   lv_label_set_long_mode(lbl, LV_LABEL_LONG_CLIP);
-  lv_obj_set_style_text_color(lbl, active ? lv_color_hex(0xFFFFFF) : metrics.secondary_text,
-                              LV_PART_MAIN);
-  lv_obj_set_style_text_font(lbl, active ? bold_or_text(metrics) : metrics.text_font, LV_PART_MAIN);
+  lv_obj_set_style_text_color(
+      lbl,
+      !enabled ? lv_color_hex(metrics.dark ? 0x4E5363 : 0xA8AEBC)
+               : (active ? lv_color_hex(0xFFFFFF) : metrics.secondary_text),
+      LV_PART_MAIN);
+  if (!enabled) {
+    lv_obj_set_style_text_decor(lbl, LV_TEXT_DECOR_STRIKETHROUGH, LV_PART_MAIN);
+  }
+  lv_obj_set_style_text_font(lbl, (enabled && active) ? bold_or_text(metrics) : metrics.text_font,
+                             LV_PART_MAIN);
   lv_obj_center(lbl);
   return item;
 }
@@ -294,12 +303,12 @@ void build_gugu_patch_page(const gugu_patch_page_options& options) {
   lv_obj_t* srctrack = create_seg_track(body, metrics, metrics.content_width);
   const int seg_h = gui2_core::ui_px(92);
   const int sw = std::max(1, (metrics.content_width - gui2_core::ui_px(24)) / 2);
-  create_seg_item(srctrack, metrics, sw, seg_h, "本机当前分区提取", options.source_mode == 0,
+  create_seg_item(srctrack, metrics, sw, seg_h, "本机当前分区提取", options.source_mode == 0, true,
                   options.source_mode_callback,
                   options.source_values == nullptr ? nullptr : &options.source_values[0],
                   options.press_guard_callback);
   create_seg_item(srctrack, metrics, sw, seg_h, "自选本地镜像 (.img)", options.source_mode == 1,
-                  options.source_mode_callback,
+                  true, options.source_mode_callback,
                   options.source_values == nullptr ? nullptr : &options.source_values[1],
                   options.press_guard_callback);
 
@@ -369,21 +378,30 @@ void build_gugu_patch_page(const gugu_patch_page_options& options) {
   const char* mirror_names[3] = {strings.gugu_mirror_direct, "gh-proxy.org", "ghfast.top"};
   const int mw = std::max(1, (metrics.content_width - gui2_core::ui_px(32)) / 3);
   for (int m = 0; m < 3; ++m) {
-    create_seg_item(mtrack, metrics, mw, seg_h, mirror_names[m], options.selected_mirror == m,
+    create_seg_item(mtrack, metrics, mw, seg_h, mirror_names[m], options.selected_mirror == m, true,
                     options.mirror_callback,
                     options.mirror_values == nullptr ? nullptr : &options.mirror_values[m],
                     options.press_guard_callback);
   }
 
-  // Segmented AVB Sign Mode
-  gui2_components::create_section_label(body, metrics, strings.gugu_avb_mode_section);
+  // Segmented AVB Sign Mode (Auto-locked per target partition: boot=Chained, init_boot=Non-Chained!)
+  const bool repo_is_boot =
+      (options.selected_repo >= 0 &&
+       static_cast<size_t>(options.selected_repo) < options.repos.size() &&
+       options.repos[static_cast<size_t>(options.selected_repo)].partition == "boot") ||
+      options.selected_repo == 4 || options.selected_repo == 5;
+  const bool eff_chained = repo_is_boot;
+  gui2_components::create_section_label(
+      body, metrics,
+      repo_is_boot ? "AVB 签名模式（boot 分区已自动锁定链式防爆红）"
+                   : "AVB 签名模式（init_boot 分区已自动锁定非链防爆红）");
   lv_obj_t* strack = create_seg_track(body, metrics, metrics.content_width);
-  create_seg_item(strack, metrics, sw, seg_h, strings.gugu_avb_mode_nonchained,
-                  !options.chained_mode, options.mode_callback,
+  create_seg_item(strack, metrics, sw, seg_h, strings.gugu_avb_mode_nonchained, !eff_chained,
+                  !repo_is_boot, options.mode_callback,
                   options.mode_values == nullptr ? nullptr : &options.mode_values[0],
                   options.press_guard_callback);
-  create_seg_item(strack, metrics, sw, seg_h, strings.gugu_avb_mode_chained, options.chained_mode,
-                  options.mode_callback,
+  create_seg_item(strack, metrics, sw, seg_h, strings.gugu_avb_mode_chained, eff_chained,
+                  repo_is_boot, options.mode_callback,
                   options.mode_values == nullptr ? nullptr : &options.mode_values[1],
                   options.press_guard_callback);
 

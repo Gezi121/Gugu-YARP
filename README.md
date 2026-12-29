@@ -21,11 +21,11 @@
 
 ## 功能介绍
 
-- **Android 16 / 17 多系统解密**：支持 ZUXOS / ColorOS 16 & 17 `/data` 自动解密，失败时在屏幕直接显示中文排查提示。
-- **AVB 签名中心 (`gugu_avb`)**：双文件夹架构（「分区签名」+「实时状态」），支持 8 大分区（`boot / init_boot / vendor_boot / dtbo / recovery / vbmeta / vbmeta_system / vbmeta_vendor`）**多选分区统一同步至 1 份 `vbmeta`**，选中分区后**自动切换对应签名方式并灰显禁用不支持项**（链式 / 非链 / AOSP 标准 / 自定义混合链式+非链），每行提供「本地文件框 + 选择 + 勾选默认本机镜像」三段式操作条；内置 **6 层免解 BL 防爆红与错选镜像防呆拦截**（魔数/内核头/内嵌分区名校验 + 拓扑死锁 + 批量交叉验签 + 5 秒倒计时确认 + 自动备份回读）。
-- **9008 线刷包转卡刷 & 直刷 (`gugu_edl`)**：支持已解压目录与未解压 `.zip / .7z / .tar.gz` 压缩包，硬跳过 `GPT / devinfo / persist / userdata`，直刷默认防覆盖 Rec 并刷后校验卡槽。
+- **Android 16 / 17 多系统解密**：完全对齐 V4.1 核心加密栈并根治 4 处偶发竞态（移除开机 Wi-Fi 模块加载抢占、完善 `macchiato -11` 温重启稳定等待、`fox_spu_check --hals` 先等 6 大 HAL 发布再起 `keystore2` 与双次稳定性复核、`vendor_dlkm` 兜底挂载及属性重试防合并），支持 ZUXOS / ColorOS 16 & 17 `/data` 解密并在失败时直显中文排查提示。
+- **AVB 签名中心 (`gugu_avb`)**：双文件夹架构（「分区签名」+「实时状态」），支持 8 大分区（`boot / init_boot / vendor_boot / dtbo / recovery / vbmeta / vbmeta_system / vbmeta_vendor`）**多选分区统一同步至 1 份 `vbmeta`**，选中分区后**自动切换对应签名方式并灰显禁用不支持项**（链式 / 非链 / AOSP 标准 / 自定义混合链式+非链），每行提供「本地文件框 + 选择 + 勾选默认本机镜像」三段式操作条；「实时状态」内置真实 TB322FC 拓扑校验（精准拦截 `flags!=0`、`loc>3`、链式误降非链、错刷分区头），并配合 5 秒倒计时确认与自动备份回读。
+- **9008 线刷包转卡刷 & 直刷 (`gugu_edl`)**：支持已解压目录与未解压 `.zip / .7z / .tar.gz` 压缩包，硬跳过 `GPT / devinfo / persist / userdata`，直刷默认防覆盖 Rec 并刷后校验卡槽；自动按 Y700 四代标准拓扑签名防爆红。
 - **独立制作分区卡刷包**：一键制作 `boot`、`init_boot + vbmeta`、完整引导、独立 `recovery` 或自选分区卡刷包，打包前强制 AVB 体检并标红提醒异常。
-- **Peach v2 Wi-Fi（系统免密同步）+ GitHub 一键修补 (`gugu_patcher`)**：内置 Recovery 无线网络，`/data` 解密后自动只读同步 Android 系统已保存的明文 Wi-Fi 实现免密直连（绝不写盘/不记录日志，系统加密项正常提示手输）；在线拉取 KernelSU / SukiSU-Nova / BakaSU / KernelSU-Next / AnyKernel3 / APatch，支持本机提取或自选本地 `.img` 修补并自动签名。
+- **Peach v2 Wi-Fi（系统免密只读同步）+ GitHub 6 步全检一键修补 (`gugu_patcher`)**：`/data` 解密后自动只读同步系统已保存的明文 Wi-Fi 免密直连（绝不写盘/不记录日志，加密项提示手输）；在线修补内置 **6 步端到端校验闭环**（① `magiskboot` 实拆 `boot` 获取真实内核 KMI 兼容 6.18/6.6 + 源头校验 → ② 体积与魔数校验 + `.ko` `vermagic` 匹配核验 → ③ 修补后 `ramdisk.cpio` / `kptools` 产物深检防空修补 → ④ 随分区自动锁定安全 AVB 签名模式与交叉验签 → ⑤ 逐字节 SHA-256 写入回读与失败自动回滚 → ⑥ 实盘 UFS 绿标终检）。
 - **序列号自救 & 电池熔断自检**：支持 `devinfo / persist` 序列号体检、SHA-256 备份与原地自救（写入前强制备份到下载目录 + 红感叹号 3 秒确认 + 双清提示）；支持手动按需读取电池健康度与原厂双电芯熔断状态。
 - **4 合 1 通用 USB ADB 投屏**：开机默认启用，开箱兼容 **紫罗兰工具箱 3.7 / LenovoPadTools / 官方 scrcpy / VNC / `screencap` / `input` / `wm`**，方便远程协助与大屏操控。
 
@@ -54,24 +54,28 @@
 
 ---
 
-### AVB 签名中心 & 刷前防爆红拦截
+### AVB 签名中心（分区签名 / 实时状态）& 刷前防爆红拦截
 
 <div align="center">
 <table>
   <tr>
-    <td align="center" width="50%">
-      <img src="screenshots/03_avb_guard_dark.png" alt="AVB 签名中心" width="380" /><br />
-      <b>AVB 签名中心 · 双文件夹（分区签名 / 实时状态）</b>
+    <td align="center" width="33%">
+      <img src="screenshots/03_avb_guard_dark.png" alt="AVB 签名中心 · 分区签名" width="260" /><br />
+      <b>分区签名（多选共用 1 份 vbmeta）</b>
     </td>
-    <td align="center" width="50%">
-      <img src="screenshots/04_preflash_avb_warning.png" alt="刷前防爆红警告" width="380" /><br />
+    <td align="center" width="33%">
+      <img src="screenshots/14_avb_live_dark.png" alt="AVB 签名中心 · 实时状态" width="260" /><br />
+      <b>实时状态（7 分区真实拓扑体检）</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="screenshots/04_preflash_avb_warning.png" alt="刷前防爆红警告" width="260" /><br />
       <b>刷入确认页 · 自动拦截未签名镜像</b>
     </td>
   </tr>
 </table>
 </div>
 
-- 双文件夹架构：「分区签名」支持 8 分区**多选共用 1 份 `vbmeta`**、随分区自动切换签名并禁用不支持模式（自定义 = 链式 + 非链同签）、逐分区「本地文件框 + 选择 + 勾选默认本机镜像」及错选防呆拦截，签完输出至 `/sdcard/Download/gugu/` 带日期目录并提供 **5 秒倒计时确认直刷**；「实时状态」实时体检本机全分区并内置硬性拓扑防爆红保护。
+- 双文件夹架构：「分区签名」支持 8 分区**多选共用 1 份 `vbmeta`**、随分区自动切换签名并禁用不支持模式（自定义 = 链式 + 非链同签）、逐分区「本地文件框 + 选择 + 勾选默认本机镜像」及错选防呆拦截，签完输出至 `/sdcard/Download/gugu/` 带日期目录并提供 **5 秒倒计时确认直刷**；「实时状态」完整核验本机 7 大关键分区与主 `vbmeta` 拓扑（`flags=0` / `loc 1~3` / 禁止链式误降非链）并支持一键安全修复。
 
 ---
 
@@ -97,24 +101,29 @@
 
 ---
 
-### GitHub 一键修补签名 & Root 模块救砖
+### Wi-Fi 免密同步 · GitHub 6 步全检一键修补 & Root 模块救砖
 
 <div align="center">
 <table>
   <tr>
-    <td align="center" width="50%">
-      <img src="screenshots/05_github_patch_dark.png" alt="GitHub 一键在线修补与签名" width="380" /><br />
-      <b>GitHub 在线修补（本机提取 / 自选镜像）</b>
+    <td align="center" width="33%">
+      <img src="screenshots/15_wifi_saved_dark.png" alt="Wi-Fi 系统免密只读同步" width="260" /><br />
+      <b>WLAN · 系统已保存 Wi-Fi 免密直连</b>
     </td>
-    <td align="center" width="50%">
-      <img src="screenshots/08_modules_rescue_light.png" alt="Root 模块救砖管理" width="380" /><br />
+    <td align="center" width="33%">
+      <img src="screenshots/05_github_patch_dark.png" alt="GitHub 一键在线修补与签名" width="260" /><br />
+      <b>GitHub 6 步全检修补（自动锁定 AVB）</b>
+    </td>
+    <td align="center" width="33%">
+      <img src="screenshots/08_modules_rescue_light.png" alt="Root 模块救砖管理" width="260" /><br />
       <b>Root 模块管理（反卡米救砖）</b>
     </td>
   </tr>
 </table>
 </div>
 
-- 连接 Wi-Fi 后拉取 KSU / SukiSU / BakaSU / KSU-Next / AK3 / APatch 最新版，支持本机分区提取或自选本地 `.img` 修补并自动 AVB 签名；模块页可一键禁用异常模块，高级页支持一键抓取崩溃与系统日志。
+- **WLAN 只读同步**：`/data` 解密后自动解析系统 `WifiConfigStore.xml` 明文热点实现免密直连（绝不写盘/不记录日志），Keystore 加密项正常提示手输。
+- **GitHub 6 步全检修补**：按目标分区自动锁定链式/非链模式并灰显禁用不兼容项；真解压 `boot` 识别实测 KMI（兼容 6.18 / 6.6），依次校验资产大小、`.ko` `vermagic`、修补后 `ramdisk.cpio`/`kptools` 产物、AVB 交叉验签、SHA-256 写入回读（异常自动回滚）及实盘 UFS 绿标复核。
 
 ---
 

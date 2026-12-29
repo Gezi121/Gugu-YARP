@@ -7,8 +7,13 @@
 #include <android/binder_manager.h>
 
 #include <cstdio>
+#include <cstring>
 
-int main() {
+int main(int argc, char** argv) {
+    // --hals: verify the 6 hardware/SPU HAL binders BEFORE starting keystore2 so
+    // keystore2 never races servicemanager on cold/warm boot.
+    // Default (no args): verify all 7 mandatory decryption services including keystore2.
+    const bool hals_only = (argc >= 2 && std::strcmp(argv[1], "--hals") == 0);
     static constexpr const char* kRequiredServices[] = {
         "android.hardware.security.keymint.IKeyMintDevice/default",
         "android.hardware.security.keymint.IKeyMintDevice/strongbox",
@@ -19,8 +24,10 @@ int main() {
         "android.system.keystore2.IKeystoreService/default",
     };
 
+    const int count = hals_only ? 6 : 7;
     int missing = 0;
-    for (const char* service : kRequiredServices) {
+    for (int i = 0; i < count; ++i) {
+        const char* service = kRequiredServices[i];
         AIBinder* binder = AServiceManager_checkService(service);
         if (binder != nullptr) {
             AIBinder_decStrong(binder);
