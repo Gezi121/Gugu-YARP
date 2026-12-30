@@ -1,4 +1,4 @@
-# Gugu-YARP 2.0.2 — 离线编译与实机全量验证报告
+# Gugu-YARP 2.0.5 — 离线编译与实机全量验证报告
 
 > **目标设备**：联想拯救者 Y700 四代（`TB322FC` / `elden` / SM8750P，8.8" `1904×3040` @ `120 FPS`）  
 > **构建日期**：2026-12-30  
@@ -13,8 +13,8 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `bca8b108c0c4252dbc1e1bef4a59729292bf5fb853debae4e75b48bf247b00bb` |
-| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `original_image_size = 57,757,696 B / 55.08 MiB`, `ramdisk = 57,753,163 B`) |
+| **SHA-256** | `e395a337376ecc8a8793fc364bb1c1dbc10a8716b649e7c919450026e48d7ad4` |
+| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `original_image_size = 57,757,696 B / 55.08 MiB`, `ramdisk = 57,753,153 B`) |
 | **Ramdisk 压缩** | LZ4（共计 `968` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
 | **通用 SPL 覆盖** | `os_version = 99.87.36` · `security_patch = 2099-12-31`（跨 A16 / A17 免 KeyMint 降级报错） |
@@ -135,7 +135,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5775769
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 bca8b108c0c4252dbc1e1bef4a59729292bf5fb853debae4e75b48bf247b00bb）
+# 1. 核对校验值（应为 e395a337376ecc8a8793fc364bb1c1dbc10a8716b649e7c919450026e48d7ad4）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）

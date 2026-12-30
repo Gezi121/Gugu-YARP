@@ -26,7 +26,7 @@
 #
 
 # ---------------------------------------------------------------------------
-# Gugu-YARP 2.0.2 / V4.1 unified TB322FC init sequence:
+# Gugu-YARP 2.0.5 / V4.1 unified TB322FC init sequence:
 #
 # 1) mkbootfs forces 0644 on ramdisk files not in fs_config tables; restore
 #    0755 exec bits in early-init so init/scripts never hit EACCES.

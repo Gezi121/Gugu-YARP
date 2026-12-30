@@ -41,7 +41,7 @@ case "${1:-}" in
       --aosp-root "${source_root}"
     python3 bootable/recovery/gui2/console/tests/validate_catalogues.py
     git -C bootable/recovery diff --check
-    echo '--- Gugu-YARP v2.0.2 patches & i18n catalogues verified ---'
+    echo '--- Gugu-YARP v2.0.5 patches & i18n catalogues verified ---'
     ;;
 
   build)

@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Requested by DecryptData AFTER module loading and startup mount cleanup.
 # Never restart recovery, clear logcat, or create/replace encryption keys.
-# Unified V4.1 + Gugu-YARP 2.0.2 universal decryption engine for TB322FC
+# Unified V4.1 + Gugu-YARP 2.0.5 universal decryption engine for TB322FC
 # (ZUXOS & ColorOS, A16 & A17, Linux 6.6 & 6.18, Slot A & B, SPU & TEE Gatekeeper).
 
 LOG=/tmp/fox_spu.log

@@ -85,7 +85,7 @@ def main():
         require(p.is_file() and p.stat().st_size > 0, f"Missing required staged file: {rel}")
 
     report = {
-        "brand": "Gugu-YARP 2.0.2",
+        "brand": "Gugu-YARP 2.0.5",
         "device": "TB322FC (Lenovo Legion Y700 Gen 4)",
         "sha256": hashlib.sha256(data).hexdigest(),
         "image_bytes": len(data),

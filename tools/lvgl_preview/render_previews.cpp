@@ -236,7 +236,7 @@ int main(int argc, char** argv) {
         {"init_boot_a", "内联哈希与 vbmeta_a 匹配 (os=17)", "安全", true, false},
         {"vendor_boot_a", "内联哈希与 vbmeta_a 匹配 (96 MiB)", "安全", true, false},
         {"dtbo_a", "内联哈希与 vbmeta_a 匹配 (32 MiB)", "安全", true, false},
-        {"recovery_a", "链式签名 (loc 1 · Gugu-YARP 2.0.2)", "安全", true, false},
+        {"recovery_a", "链式签名 (loc 1 · Gugu-YARP 2.0.5)", "安全", true, false},
     };
     gui2_pages::build_gugu_avb_page(opt);
     render_and_dump(out_dir, "03_avb_guard_dark");
@@ -253,7 +253,7 @@ int main(int argc, char** argv) {
         {"init_boot_a", "Inline AVB PASS (与主 vbmeta 哈希匹配 · AOSP)", "安全", true, false},
         {"vendor_boot_a", "Inline AVB PASS (VNDRBOOT 头与主 vbmeta 匹配)", "安全", true, false},
         {"dtbo_a", "Inline AVB PASS (DTBO 头与主 vbmeta 匹配)", "安全", true, false},
-        {"recovery_a", "Chained AVB PASS (loc=1 · Gugu-YARP 2.0.2)", "安全", true, false},
+        {"recovery_a", "Chained AVB PASS (loc=1 · Gugu-YARP 2.0.5)", "安全", true, false},
     };
     gui2_pages::build_gugu_avb_page(opt);
     render_and_dump(out_dir, "14_avb_live_dark");
