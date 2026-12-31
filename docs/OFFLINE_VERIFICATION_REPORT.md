@@ -1,9 +1,9 @@
-# Gugu-YARP 2.0.5 — 离线编译与实机全量验证报告
+# Gugu-YARP 2.0.6 — 离线编译与实机全量验证报告
 
 > **目标设备**：联想拯救者 Y700 四代（`TB322FC` / `elden` / SM8750P，8.8" `1904×3040` @ `120 FPS`）  
-> **构建日期**：2026-12-30  
+> **构建日期**：2026-12-31  
 > **构建目标**：`twrp_TB322FC-bp2a-eng` (`recoveryimage`)  
-> **验证范围**：已完成 **5 阶段离线 ARM64 全量审计 + 真机（锁 BL 绿锁 · Android 17 / Linux 6.18.70 & Linux 6.6.139 双内核）全功能终验（7/7 连续冷热启解密压测、未解密格式化 Data 零残留 `dlkm` 挂载验证、冷启 Peach v2 Wi-Fi 首次免密自动直连、`tiann/KernelSU v3.3.2` `android17-6.18` 6 步实机闭环、6.18 `remoteproc1` 双电芯熔断读取、底栏「关于」与 58 处补丁全量静态审计）+ 官方 `avbtool.py` 全链复检**。
+> **验证范围**：已完成 **5 阶段离线 ARM64 全量审计 + `2.0.6` 五层解密偶发竞态根治（修复 `spdaemon -11` 与 `going to sleep` 判别顺序缺陷、显式停旧启新 `keystore2` 消除 `on late-init` 抢跑、补齐高通 `qseecomd → hlosminkdaemon → sec_nvm → spdaemon` 握手栅栏、移除 `on fs` 硬编码 `6.6.89` `insmod` 并将 ADSP 推迟至 `twrp.spu.ready=true`、`fox_spu_check` 升级为 9 服务 `AIBinder_ping` 实测存活、`vold / partitionmanager` 全链纯瞬态 IPC 重试）+ 5 场景 `spdaemon` 仿真 + 71 处补丁完整性核查 + 官方 `avbtool.py` 全链复检**（暂未实机刷入，待实机复验）。
 
 ---
 
@@ -13,8 +13,8 @@
 | :--- | :--- |
 | **镜像文件** | `dist/Gugu-YARP-TB322FC-recovery.img` |
 | **镜像大小** | `104,857,600` bytes（精确 `100.00 MiB`，匹配 `BOARD_RECOVERYIMAGE_PARTITION_SIZE`） |
-| **SHA-256** | `e395a337376ecc8a8793fc364bb1c1dbc10a8716b649e7c919450026e48d7ad4` |
-| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `original_image_size = 57,757,696 B / 55.08 MiB`, `ramdisk = 57,753,153 B`) |
+| **SHA-256** | `0a7f7260464eef2b0b865c204aae7d51f4a2b2a84de6874c7c8fb26da86c2512` |
+| **Boot Header** | v4 (`header_size = 1584`, `kernel_size = 0`, `original_image_size = 57,761,792 B / 55.09 MiB`, `ramdisk = 57,757,201 B`) |
 | **Ramdisk 压缩** | LZ4（共计 `968` 个文件） |
 | **指令集架构** | `AArch64 (EM_AARCH64 = 183)` |
 | **通用 SPL 覆盖** | `os_version = 99.87.36` · `security_patch = 2099-12-31`（跨 A16 / A17 免 KeyMint 降级报错） |
@@ -116,7 +116,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5775769
 | **AVB 签名中心（多选 1 份 vbmeta + 真爆红拓扑实时体检 + 6 层防呆）** | **PASS** | 「分区签名」支持 8 大分区多选共用 1 份 `vbmeta`、随分区自动切换签名并灰显禁用不支持项、三段式本地文件栏与错选镜像防呆拦截；**重构「实时状态」真爆红体检引擎**：全量审计 `vbmeta` 自身链式拓扑（强制 `recovery:1 / vbmeta_system:2 / boot:3` 链式、硬拦截任意 `loc > 3` 越界槽位、`flags != 0`、`vbmeta_system` 链公钥失配及跨分区错刷文件头），真机实测 `gugu_avb scan _a` 7/7 `SAFE_GREEN`，多选 `init_boot + vendor_boot` 自动切换非链并灰显划掉不支持项（离线单测验证 `boot→hash`、`init_boot→loc4`、`flags=2`、跨分区错刷全部实时报红 `RISK`，Google 官方 `avbtool.py verify_image` 6 分区全过） |
 | **Qualcomm Peach v2 Wi-Fi（冷启首次可用 + 系统已保存热点只读免密同步）** | **PASS** | 新增纯只读 `gugu_wifi_store.h`：`/data` 解密后自动解析 `WifiConfigStore.xml`（兼容中文 UTF-8 十六进制 SSID、XML 转义、WPA2/WPA3/Open，跳过企业 EAP、识别 `<EncryptedData>` 加密项且绝不向磁盘写入或日志打印密码）；实机捕获冷启动首次 RF 校准需 `8.26s`（总计 `~10–11s`）根因后，去重 `fs_ready` 写入、将 `wlan0` 等待提至 `22s`、`ifconfig wlan0 up` 5 次重试并将 `wpa_supplicant` 套接字等待提至 `4s`；实机冷启首次拨动 WLAN 开关 `10s` `wlan0` 就绪、`17s` 自动免密连入系统已保存 WPA3 热点，界面显示蓝色「已连接」横幅并注入路由器 DNS |
 | **GitHub 在线修补 + 一键 AVB 签名（6 步端到端真机闭环）** | **PASS** | 全面加固 6 步闭环并真机 `Linux 6.18.70` 实测 12 秒跑通全链：① `magiskboot` 实拆解压 `boot` 实测 `android17-6.18` KMI（根治 6.18 压缩内核误读 Recovery `/proc/version` 导致拉错 6.6 `.ko` 无 Root 问题）并校验源镜像头；② 校验下载字节数与 ELF/ZIP 魔数、修复 CN 镜像重定向与快速切源，并修复官方 `tiann/KernelSU v3.3.2` `android17-6.18_kernelsu.ko` 的 `vermagic`（`6.18.32-4k-...` 不含字面量 `android17`）兼容核验；③ 修补后强制验证 SHA-256 变更并用 `magiskboot` + 纯 C++ CPIO 解析深检 `ramdisk.cpio`（真机实测 `init + kernelsu.ko, 共 30 项`）及 APatch `KP11` / AK3 内核，彻底杜绝空修补；④ UI 与后端双层按目标分区自动锁定安全 AVB 模式（`boot`→链式、`init_boot`→非链）并灰显禁用不兼容项，且强制通过父子交叉验签 + 主 `vbmeta` 拓扑终检；⑤ 刷盘/导出均执行逐字节 SHA-256 回读核验（刷盘异常自动回滚）；⑥ 真机导出镜像经 `gugu_avb verify-pair` 复核 `NON-CHAINED INLINE HASH OK`（`SAFE_GREEN`） |
-| **V4.1 解密偶发竞态深度加固（7/7 连续压测）** | **PASS** | 对齐 V4.1 全部 11 项加密二进制/manifest 逐字节一致，并根治 4 处偶发竞态：① 移除 `init.recovery.qcom.rc` `twrp.modules.loaded` 阶段并发拉起 `gugu_wifi_bringup`（消除 22 个 WLAN/IPA/CNSS2 模块与 `fs_ready=1` 抢占 `ueventd`/GLINK/SPU）；② `fox_spu_bringup.sh` 收到 `macchiato -11` 后留出 4 秒平稳窗口等待其余 SP App 收尾；③ `fox_spu_check --hals` 先等 6 大硬件 HAL 发布完毕再启动 `keystore2`，并执行 0.5 秒间隔双次稳定性复核；④ `partitionmanager.cpp` 重试增加 50ms 防属性合并 + `ctl.start` 兜底，且补齐 `/tmp/fox-dlkm` 临时只读加载兜底；**真机 6.18.70 实测连续 7 轮（Android↔Rec 交替）解密 7/7 = 100% 一次通过**（`twrp.spu.ready=true`、`FOX_SPU_CHECK_RC=0`、`Starting TWRP = 1`、`Killing pid = 0`、单 `vendor.gatekeeper_spu=running`） |
+| **V4.1 解密偶发竞态深度根治（`2.0.6` 五层全闭环）** | **PASS** | 对齐 V4.1 全部 11 项加密二进制/manifest 逐字节一致，并在 **`2.0.6`** 根治 5 层偶发竞态：① **修复热重启 `-11` 误杀根因**：`fox_spu_bringup.sh` 改为 `0.25s` 高频轮询并**先识别全部常驻 SP App 的 `-11 / ret [20] / already loaded`**（`macchiato / sp_keymaster / cryptoapp / asym_cryptoapp / sp_nvm`），再判 `going to sleep for a day`，5 场景仿真（含 `<0.2s` 同时打出 `-11` 与 `going to sleep`）100% 通过；② **根治 `keystore2` `on late-init` 抢跑**：`fox_spu_bringup.sh` 显式 `ctl.stop keystore2` 停掉抢跑实例，等 6 大硬件 HAL 全部通过 `fox_spu_check --hals`（升级加入 `AIBinder_ping() == STATUS_OK`）后再全新启动 `keystore2`，并实测 9 项服务（含 `android.security.authorization` 与 `android.security.maintenance`）ping 存活 + 校验 `Shared secret negotiation concluded successfully`；③ **补齐高通握手栅栏**：严格按 `qseecomd`（等 `vendor.sys.listeners.registered=true`）→ `hlosminkdaemon`（等 `/dev/socket/hlos_mink_opener`）→ `sec_nvm` → `spdaemon` 顺序启动，且 `/tmp/fox-dlkm` 优先加载活跃槽位匹配模块；④ **消除 PIL/GLINK 并发抢占**：移除 `init.recovery.qcom.rc` 中硬编码 `6.6.89` `insmod` 并将 `gugu_adsp_bringup` 推迟至 `on property:twrp.spu.ready=true`（及 `failed` 兜底）触发；⑤ **`vold` & `partitionmanager` 精准瞬态重试**：`syncKeystoreDb()` 等 `IKeystoreService + authorization` 双 ping + 400ms 协商窗口；`Keystore::Keystore/begin/exportKey`、`unwrapSyntheticPasswordBlob`、`Gatekeeper_Verify`、`Weaver::WeaverVerify` 仅对 Binder/硬件忙瞬态异常重试（绝不重试密码错误 / `INCORRECT_KEY` / `THROTTLE`）；`DecryptData()` 对 `fscrypt_mount_metadata_encrypted` 增加最多 3 次退避重试（含第 3 次自动重建 `keystore2`） |
 | **未解密状态格式化 Data 根治（`E:Unable to unmap dynamic partitions.`）** | **PASS** | 修复 `gugu_wifi_bringup.sh` 挂载 `system_dlkm / vendor_dlkm` 后未卸载导致 `UnmapSuperDevices()` 解除映射触发 `EBUSY` 的根因：① 改用私有 `/tmp/gugu_wifi_{sys,vnd}_dlkm` + `trap cleanup_dlkm EXIT` 驱动加载后即刻卸载；② `partitionmanager.cpp` `UnmapSuperDevices()` 删除 dm 前反向扫描 `/proc/mounts` 清理全部残留动态分区挂载并 5 次重试；③ `CheckPendingMerges()` 当 `UpdateState::None`（无待合并 Virtual A/B OTA）时绝不阻断格式化 Data；**真机实测开机前后与开启 Wi-Fi 后全程保持 `ZERO_LINGERING_DLKM_MOUNTS`（0 个残留动态分区挂载）** |
 | **纯净无配置首启（中文 + 北京时间）** | **PASS** | 删除 `.twrp_settings` 零配置首启直接呈现 100% 简体中文界面与 24 小时制北京时间（`TAIST-8` UTC+8，`tw_military_time=true`） |
 | **原生 120Hz 高刷与交互流畅度** | **PASS** | `Display Mode 0: 1904 x 3040 @ 120 FPS`，`LV_DEF_REFR_PERIOD = 8`，`twrp.perf.uclamp_min 768`；GitHub 修补页多仓切换 `87~106ms`（含 USB ADB 往返） |
@@ -135,7 +135,7 @@ recovery: Successfully verified sha256 hash of recovery.img for image of 5775769
 ## 6. 刷入与校验指引
 
 ```bash
-# 1. 核对校验值（应为 e395a337376ecc8a8793fc364bb1c1dbc10a8716b649e7c919450026e48d7ad4）
+# 1. 核对校验值（应为 0a7f7260464eef2b0b865c204aae7d51f4a2b2a84de6874c7c8fb26da86c2512）
 sha256sum dist/Gugu-YARP-TB322FC-recovery.img
 
 # 2. 刷入 recovery 分区（免解 BL 已自带 AOSP testkey_rsa4096 链式签名；锁 BL 设备请在已 Root 系统或现行 Recovery 中 dd 刷入并回读核对 SHA-256）

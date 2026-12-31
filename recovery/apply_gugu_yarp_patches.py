@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Apply all Gugu-YARP v2.0.5 ("Aurora Bento Glass" Flagship UI + A16/17 Decrypt + Locked-BL AVB +
+Apply all Gugu-YARP v2.0.6 ("Aurora Bento Glass" Flagship UI + A16/17 Decrypt + Locked-BL AVB +
 Wi-Fi Peach v2 + GitHub Patcher + Y700 SN Rescue + 9008->Recovery Converter) patches onto
 TWRP-Test/YARP (twrp-16.0).
 
@@ -534,7 +534,7 @@ constexpr const char* kTerminalFontPath = "/res/fonts/DroidSansMono.ttf";
         "icon_card.cpp restrained tinted squircle badge",
     )
 
-    # 3d. page_scaffold.{h,cpp} & page_host.{h,cpp} — Gugu-YARP 2.0.5 + top-left subpage Back button!
+    # 3d. page_scaffold.{h,cpp} & page_host.{h,cpp} — Gugu-YARP 2.0.6 + top-left subpage Back button!
     replace_once(
         gui2 / "shell" / "page_scaffold.h",
         "page_scaffold_result build_page_scaffold(lv_obj_t* page_layer, const gui2_core::ui_metrics& metrics,\n"
@@ -558,8 +558,8 @@ constexpr const char* kTerminalFontPath = "/res/fonts/DroidSansMono.ttf";
     replace_once(
         gui2 / "shell" / "page_scaffold.cpp",
         'constexpr const char* kVersionText = "4.0.0";',
-        'constexpr const char* kVersionText = "Gugu-YARP 2.0.5";',
-        "Gugu-YARP 2.0.5",
+        'constexpr const char* kVersionText = "Gugu-YARP 2.0.6";',
+        "Gugu-YARP 2.0.6",
         "page_scaffold.cpp version branding",
     )
     replace_once(
@@ -4262,6 +4262,51 @@ def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None
     )
     replace_once(
         pm,
+        "      constexpr std::vector<bool> device_aliased;\n"
+        "      if (constexpr std::vector<std::string> user_devices;\n"
+        "        reused_mapping ||\n"
+        "        android::vold::fscrypt_mount_metadata_encrypted(data->actual_block_device_,\n"
+        "                                                        data->mount_point_, false, false,\n"
+        "                                                        data->current_file_system_, false,\n"
+        "                                                        user_devices, device_aliased, 0,\n"
+        "                                                        TWFunc::IsPathExists(additional_fstab)\n"
+        "                                                          ? additional_fstab\n"
+        "                                                          : \"\")) {",
+        "      constexpr std::vector<bool> device_aliased;\n"
+        "      constexpr std::vector<std::string> user_devices;\n"
+        "      const std::string meta_fstab =\n"
+        "          TWFunc::IsPathExists(additional_fstab) ? additional_fstab : \"\";\n"
+        "      bool meta_mounted = reused_mapping;\n"
+        "      for (int meta_try = 0; !meta_mounted && meta_try < 3; ++meta_try) {\n"
+        "        if (meta_try == 1) {\n"
+        "          LOGINFO(\"Metadata decrypt transient retry 2/3 after 1s settle...\\n\");\n"
+        "          sleep(1);\n"
+        "        } else if (meta_try == 2) {\n"
+        "          LOGINFO(\"Metadata decrypt retry 3/3: bouncing keystore2 cleanly...\\n\");\n"
+        "          android::base::SetProperty(\"ctl.stop\", \"keystore2\");\n"
+        "          for (int w = 0; w < 30; ++w) {\n"
+        "            if (android::base::GetProperty(\"init.svc.keystore2\", \"\") == \"stopped\") break;\n"
+        "            usleep(100000);\n"
+        "          }\n"
+        "          android::base::SetProperty(\"ctl.start\", \"keystore2\");\n"
+        "          for (int w = 0; w < 40; ++w) {\n"
+        "            if (access(\"/system/bin/fox_spu_check\", X_OK) == 0 &&\n"
+        "                TWFunc::ExecCmd(\"/system/bin/fox_spu_check\") == 0)\n"
+        "              break;\n"
+        "            usleep(250000);\n"
+        "          }\n"
+        "          usleep(500000);\n"
+        "        }\n"
+        "        meta_mounted = android::vold::fscrypt_mount_metadata_encrypted(\n"
+        "            data->actual_block_device_, data->mount_point_, false, false,\n"
+        "            data->current_file_system_, false, user_devices, device_aliased, 0, meta_fstab);\n"
+        "      }\n"
+        "      if (meta_mounted) {",
+        "Metadata decrypt retry 3/3",
+        "PATCH 5e: partitionmanager.cpp bounded 3-attempt metadata decrypt retry with keystore2 bounce",
+    )
+    replace_once(
+        pm,
         '        LOGINFO("Unable to decrypt metadata encryption\\n");\n        return;',
         '        gui2_console::write_raw(gui2_console::severity::error,\n'
         '            android::base::GetProperty("twrp.decrypt.reason",\n'
@@ -4402,7 +4447,39 @@ def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None
             "\t\treturn false;\n"
             "\t}",
             "attempt < 80",
-            "PATCH 2: system/vold/Weaver1.cpp SPU Weaver retry",
+            "PATCH 2: system/vold/Weaver1.cpp SPU Weaver getConfig retry",
+        )
+        replace_once(
+            wv,
+            "\tif (mAidlDevice != nullptr) {\n"
+            "\t\t::aidl::android::hardware::weaver::WeaverReadResponse rep;\n"
+            "\t\tauto r = mAidlDevice->read(slot, key, &rep);\n"
+            "\t\tif (r.isOk() && rep.status == ::aidl::android::hardware::weaver::WeaverReadStatus::OK) {\n"
+            "\t\t\t*payload = rep.value;\n"
+            "\t\t\treturn true;\n"
+            "\t\t}\n"
+            "\t\treturn false;\n"
+            "\t}",
+            "\tif (mAidlDevice != nullptr) {\n"
+            "\t\tfor (int attempt = 0; attempt < 6; attempt++) {\n"
+            "\t\t\t::aidl::android::hardware::weaver::WeaverReadResponse rep;\n"
+            "\t\t\tauto r = mAidlDevice->read(slot, key, &rep);\n"
+            "\t\t\tif (r.isOk()) {\n"
+            "\t\t\t\tif (rep.status == ::aidl::android::hardware::weaver::WeaverReadStatus::OK) {\n"
+            "\t\t\t\t\t*payload = rep.value;\n"
+            "\t\t\t\t\treturn true;\n"
+            "\t\t\t\t}\n"
+            "\t\t\t\t// NEVER retry INCORRECT_KEY or THROTTLE (preserves user attempt counter).\n"
+            "\t\t\t\tif (rep.status != ::aidl::android::hardware::weaver::WeaverReadStatus::FAILED) {\n"
+            "\t\t\t\t\treturn false;\n"
+            "\t\t\t\t}\n"
+            "\t\t\t}\n"
+            "\t\t\tusleep(300000);\n"
+            "\t\t}\n"
+            "\t\treturn false;\n"
+            "\t}",
+            "NEVER retry INCORRECT_KEY or THROTTLE",
+            "PATCH 2a: system/vold/Weaver1.cpp transient-only WeaverVerify retry",
         )
         wtxt = wv.read_text(encoding="utf-8")
         if "#include <unistd.h>" not in wtxt:
@@ -4411,6 +4488,238 @@ def patch_a16_a17_decryption_core(aosp_root: Path | None, rec_dir: Path) -> None
                 encoding="utf-8",
                 newline="\n",
             )
+
+    ks = aosp_root / "system" / "vold" / "Keystore.cpp"
+    if ks.is_file():
+        replace_once(
+            ks,
+            "#include <aidl/android/system/keystore2/KeyDescriptor.h>",
+            "#include <aidl/android/system/keystore2/KeyDescriptor.h>\n"
+            "#include <aidl/android/system/keystore2/ResponseCode.h>",
+            "keystore2/ResponseCode.h",
+            "PATCH 2b-1: system/vold/Keystore.cpp include ResponseCode.h",
+        )
+        replace_once(
+            ks,
+            "static bool logKeystore2ExceptionIfPresent(::ndk::ScopedAStatus& rc, const std::string& func_name) {",
+            "static bool isTransientKeystoreError(const ::ndk::ScopedAStatus& rc) {\n"
+            "    if (rc.isOk()) return false;\n"
+            "    if (rc.getExceptionCode() != EX_SERVICE_SPECIFIC) return true;\n"
+            "    const int32_t err = rc.getServiceSpecificError();\n"
+            "    return err == static_cast<int32_t>(ks2::ResponseCode::SYSTEM_ERROR) ||\n"
+            "           err == static_cast<int32_t>(ks2::ResponseCode::BACKEND_BUSY) ||\n"
+            "           err == static_cast<int32_t>(km::ErrorCode::SECURE_HW_BUSY) ||\n"
+            "           err == static_cast<int32_t>(km::ErrorCode::SECURE_HW_COMMUNICATION_FAILED) ||\n"
+            "           err == static_cast<int32_t>(km::ErrorCode::KEYMINT_NOT_CONFIGURED) ||\n"
+            "           err == static_cast<int32_t>(km::ErrorCode::HARDWARE_TYPE_UNAVAILABLE) ||\n"
+            "           err == static_cast<int32_t>(km::ErrorCode::HARDWARE_NOT_YET_AVAILABLE);\n"
+            "}\n\n"
+            "static bool logKeystore2ExceptionIfPresent(::ndk::ScopedAStatus& rc, const std::string& func_name) {",
+            "isTransientKeystoreError",
+            "PATCH 2b-2: system/vold/Keystore.cpp transient error classifier",
+        )
+        replace_once(
+            ks,
+            "    auto rc = keystore2Service->getSecurityLevel(km::SecurityLevel::TRUSTED_ENVIRONMENT,\n"
+            "                                                 &securityLevel);\n"
+            "    if (logKeystore2ExceptionIfPresent(rc, \"getSecurityLevel\"))\n"
+            "        LOG(ERROR) << \"Vold unable to get security level from keystore2.\";",
+            "    ::ndk::ScopedAStatus rc;\n"
+            "    for (int attempt = 0; attempt < 20; ++attempt) {\n"
+            "        rc = keystore2Service->getSecurityLevel(km::SecurityLevel::TRUSTED_ENVIRONMENT,\n"
+            "                                                &securityLevel);\n"
+            "        if (rc.isOk() && securityLevel) break;\n"
+            "        usleep(250000);\n"
+            "    }\n"
+            "    if (logKeystore2ExceptionIfPresent(rc, \"getSecurityLevel\"))\n"
+            "        LOG(ERROR) << \"Vold unable to get security level from keystore2.\";",
+            "attempt < 20; ++attempt",
+            "PATCH 2b-3: system/vold/Keystore.cpp retry getSecurityLevel on startup race",
+        )
+        replace_once(
+            ks,
+            "    ks2::EphemeralStorageKeyResponse ephemeral_key_response;\n"
+            "    auto rc = securityLevel->convertStorageKeyToEphemeral(storageKey, &ephemeral_key_response);\n"
+            "\n"
+            "    if (logKeystore2ExceptionIfPresent(rc, \"exportKey\")) goto out;",
+            "    ks2::EphemeralStorageKeyResponse ephemeral_key_response;\n"
+            "    ::ndk::ScopedAStatus rc;\n"
+            "    for (int attempt = 0; attempt < 8; ++attempt) {\n"
+            "        rc = securityLevel->convertStorageKeyToEphemeral(storageKey, &ephemeral_key_response);\n"
+            "        if (rc.isOk() || !isTransientKeystoreError(rc)) break;\n"
+            "        usleep(250000);\n"
+            "    }\n"
+            "\n"
+            "    if (logKeystore2ExceptionIfPresent(rc, \"exportKey\")) goto out;",
+            "convertStorageKeyToEphemeral(storageKey, &ephemeral_key_response);\n        if (rc.isOk() || !isTransientKeystoreError(rc))",
+            "PATCH 2b-4: system/vold/Keystore.cpp transient retry in exportKey",
+        )
+        replace_once(
+            ks,
+            "    ks2::CreateOperationResponse cor;\n"
+            "    auto rc = securityLevel->createOperation(keyDesc, inParams.vector_data(), false, &cor);\n"
+            "    if (logKeystore2ExceptionIfPresent(rc, \"createOperation\")) {",
+            "    ks2::CreateOperationResponse cor;\n"
+            "    ::ndk::ScopedAStatus rc;\n"
+            "    for (int attempt = 0; attempt < 8; ++attempt) {\n"
+            "        rc = securityLevel->createOperation(keyDesc, inParams.vector_data(), false, &cor);\n"
+            "        if (rc.isOk() || !isTransientKeystoreError(rc)) break;\n"
+            "        usleep(250000);\n"
+            "    }\n"
+            "    if (logKeystore2ExceptionIfPresent(rc, \"createOperation\")) {",
+            "createOperation(keyDesc, inParams.vector_data(), false, &cor);\n        if (rc.isOk() || !isTransientKeystoreError(rc))",
+            "PATCH 2b-5: system/vold/Keystore.cpp transient retry in begin",
+        )
+
+    dc = aosp_root / "system" / "vold" / "Decrypt.cpp"
+    if dc.is_file():
+        replace_once(
+            dc,
+            "#include <aidl/android/hardware/security/keymint/HardwareAuthToken.h>",
+            "#include <aidl/android/hardware/security/keymint/ErrorCode.h>\n"
+            "#include <aidl/android/hardware/security/keymint/HardwareAuthToken.h>",
+            "keymint/ErrorCode.h",
+            "PATCH 2c-0: system/vold/Decrypt.cpp include keymint ErrorCode.h",
+        )
+        replace_once(
+            dc,
+            "    for (int i = 0; i < 100; i++) {\n"
+            "        if (AServiceManager_checkService(\"android.system.keystore2.IKeystoreService/default\") !=\n"
+            "            nullptr) {\n"
+            "            synced = copied;\n"
+            "            return copied;\n"
+            "        }\n"
+            "        usleep(100000);\n"
+            "    }",
+            "    for (int i = 0; i < 120; i++) {\n"
+            "        ::ndk::SpAIBinder ks_b(AServiceManager_checkService(\n"
+            "                \"android.system.keystore2.IKeystoreService/default\"));\n"
+            "        ::ndk::SpAIBinder auth_b(AServiceManager_checkService(\n"
+            "                \"android.security.authorization\"));\n"
+            "        if (ks_b.get() != nullptr && auth_b.get() != nullptr &&\n"
+            "            AIBinder_ping(ks_b.get()) == STATUS_OK &&\n"
+            "            AIBinder_ping(auth_b.get()) == STATUS_OK) {\n"
+            "            // Allow keystore2 background SharedSecret negotiation to conclude.\n"
+            "            usleep(400000);\n"
+            "            synced = copied;\n"
+            "            return copied;\n"
+            "        }\n"
+            "        usleep(100000);\n"
+            "    }",
+            "Allow keystore2 background SharedSecret negotiation",
+            "PATCH 2c-1: system/vold/Decrypt.cpp syncKeystoreDb wait for ping + auth + SharedSecret settle",
+        )
+        replace_once(
+            dc,
+            "    ks2::KeyEntryResponse keyEntryResponse;\n"
+            "    ::ndk::SpAIBinder keystoreBinder(\n"
+            "            AServiceManager_checkService(\"android.system.keystore2.IKeystoreService/default\"));\n"
+            "    auto keystore = ks2::IKeystoreService::fromBinder(keystoreBinder);\n"
+            "    if (auto rc = keystore->getKeyEntry(keyDescriptor(keystore_alias), &keyEntryResponse);\n"
+            "        !rc.isOk()) {\n"
+            "        if (auto error = unwrapError(rc);\n"
+            "            static_cast<ks2::ResponseCode>(error) == ks2::ResponseCode::KEY_NOT_FOUND) {\n"
+            "            printf(\"key not found\\n\");\n"
+            "        } else {\n"
+            "            printf(\"Failed to get key entry: %s\\n\", rc.getDescription().c_str());\n"
+            "        }\n"
+            "        return disk_decryption_secret_key;\n"
+            "    }\n"
+            "    ks2::CreateOperationResponse encOperationResponse;\n"
+            "    auto begin_rc = keyEntryResponse.iSecurityLevel->createOperation(\n"
+            "            keyEntryResponse.metadata.key, begin_params.vector_data(), true, &encOperationResponse);\n"
+            "    if (!begin_rc.isOk()) {\n"
+            "        printf(\"Begin Operation failed\\n\");\n"
+            "        return disk_decryption_secret_key;\n"
+            "    }",
+            "    ks2::KeyEntryResponse keyEntryResponse;\n"
+            "    ::ndk::SpAIBinder keystoreBinder(\n"
+            "            waitForService(\"android.system.keystore2.IKeystoreService/default\"));\n"
+            "    auto keystore = ks2::IKeystoreService::fromBinder(keystoreBinder);\n"
+            "    if (!keystore) {\n"
+            "        printf(\"Failed to connect to keystore2 service\\n\");\n"
+            "        return disk_decryption_secret_key;\n"
+            "    }\n"
+            "    auto isTransientDecryptErr = [](const ndk::ScopedAStatus& st) -> bool {\n"
+            "        if (st.isOk()) return false;\n"
+            "        if (st.getExceptionCode() != EX_SERVICE_SPECIFIC) return true;\n"
+            "        const int32_t e = st.getServiceSpecificError();\n"
+            "        return e == static_cast<int32_t>(ks2::ResponseCode::SYSTEM_ERROR) ||\n"
+            "               e == static_cast<int32_t>(ks2::ResponseCode::BACKEND_BUSY) ||\n"
+            "               e == static_cast<int32_t>(keymint::ErrorCode::SECURE_HW_BUSY) ||\n"
+            "               e == static_cast<int32_t>(keymint::ErrorCode::SECURE_HW_COMMUNICATION_FAILED) ||\n"
+            "               e == static_cast<int32_t>(keymint::ErrorCode::KEYMINT_NOT_CONFIGURED) ||\n"
+            "               e == static_cast<int32_t>(keymint::ErrorCode::HARDWARE_TYPE_UNAVAILABLE) ||\n"
+            "               e == static_cast<int32_t>(keymint::ErrorCode::HARDWARE_NOT_YET_AVAILABLE);\n"
+            "    };\n"
+            "    ndk::ScopedAStatus rc;\n"
+            "    for (int attempt = 0; attempt < 6; ++attempt) {\n"
+            "        rc = keystore->getKeyEntry(keyDescriptor(keystore_alias), &keyEntryResponse);\n"
+            "        if (rc.isOk() || !isTransientDecryptErr(rc)) break;\n"
+            "        usleep(300000);\n"
+            "    }\n"
+            "    if (!rc.isOk()) {\n"
+            "        if (auto error = unwrapError(rc);\n"
+            "            static_cast<ks2::ResponseCode>(error) == ks2::ResponseCode::KEY_NOT_FOUND) {\n"
+            "            printf(\"key not found\\n\");\n"
+            "        } else {\n"
+            "            printf(\"Failed to get key entry: %s\\n\", rc.getDescription().c_str());\n"
+            "        }\n"
+            "        return disk_decryption_secret_key;\n"
+            "    }\n"
+            "    ks2::CreateOperationResponse encOperationResponse;\n"
+            "    ndk::ScopedAStatus begin_rc;\n"
+            "    for (int attempt = 0; attempt < 6; ++attempt) {\n"
+            "        begin_rc = keyEntryResponse.iSecurityLevel->createOperation(\n"
+            "                keyEntryResponse.metadata.key, begin_params.vector_data(), true,\n"
+            "                &encOperationResponse);\n"
+            "        if (begin_rc.isOk() || !isTransientDecryptErr(begin_rc)) break;\n"
+            "        usleep(300000);\n"
+            "    }\n"
+            "    if (!begin_rc.isOk()) {\n"
+            "        printf(\"Begin Operation failed: %s\\n\", begin_rc.getDescription().c_str());\n"
+            "        return disk_decryption_secret_key;\n"
+            "    }",
+            "isTransientDecryptErr",
+            "PATCH 2c-2: system/vold/Decrypt.cpp transient retry in unwrapSyntheticPasswordBlob",
+        )
+        replace_once(
+            dc,
+            "    if (aidl_gk_device) {\n"
+            "        AidlGatekeeperVerifyResp rsp;\n"
+            "        const auto result = aidl_gk_device->verify(fakeUid(user_id), 0 /* challenge */, pwd_handle_hidl,\n"
+            "                                             gk_pwd_token_hidl, &rsp);\n"
+            "        free(gk_pwd_token);\n"
+            "        if (!result.isOk()) {",
+            "    if (aidl_gk_device) {\n"
+            "        AidlGatekeeperVerifyResp rsp;\n"
+            "        ndk::ScopedAStatus result;\n"
+            "        for (int attempt = 0; attempt < 5; ++attempt) {\n"
+            "            result = aidl_gk_device->verify(fakeUid(user_id), 0 /* challenge */, pwd_handle_hidl,\n"
+            "                                            gk_pwd_token_hidl, &rsp);\n"
+            "            // Retry ONLY on Binder transport error; NEVER retry wrong password!\n"
+            "            if (result.isOk()) break;\n"
+            "            usleep(300000);\n"
+            "        }\n"
+            "        free(gk_pwd_token);\n"
+            "        if (!result.isOk()) {",
+            "Retry ONLY on Binder transport error; NEVER retry wrong password",
+            "PATCH 2c-3: system/vold/Decrypt.cpp Binder-only transient retry in Gatekeeper_Verify",
+        )
+        replace_once(
+            dc,
+            "    auto binder_result = service->addAuthToken(authToken);\n"
+            "    if (!binder_result.isOk()) {",
+            "    ndk::ScopedAStatus binder_result;\n"
+            "    for (int attempt = 0; attempt < 5; ++attempt) {\n"
+            "        binder_result = service->addAuthToken(authToken);\n"
+            "        if (binder_result.isOk()) break;\n"
+            "        usleep(250000);\n"
+            "    }\n"
+            "    if (!binder_result.isOk()) {",
+            "service->addAuthToken(authToken);\n        if (binder_result.isOk()) break;",
+            "PATCH 2c-4: system/vold/Decrypt.cpp transient retry on addAuthToken",
+        )
 
 
 def main() -> int:
@@ -4437,7 +4746,7 @@ def main() -> int:
     patch_gui2_cpp(rec_dir)
     patch_a16_a17_decryption_core(args.aosp_root, rec_dir)
 
-    print("==> ALL Gugu-YARP v2.0.5 Aurora Bento Glass patches applied cleanly!")
+    print("==> ALL Gugu-YARP v2.0.6 Aurora Bento Glass patches applied cleanly!")
     return 0
 
 

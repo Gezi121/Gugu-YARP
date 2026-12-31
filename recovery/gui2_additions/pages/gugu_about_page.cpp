@@ -151,7 +151,7 @@ void build_gugu_about_page(const gugu_about_page_options& options) {
 
   add_profile_row(
       hero, metrics, inner_w, &kGuguAvatarAuthor, "作者：Ge_zi",
-      "Gugu-YARP 2.0.5 · 联想拯救者 Y700 四代 (TB322FC) 开源定制 Recovery",
+      "Gugu-YARP 2.0.6 · 联想拯救者 Y700 四代 (TB322FC) 开源定制 Recovery",
       "开源仓库：github.com/Gezi121/Gugu-YARP", metrics.accent_surface, metrics.accent_soft);
 
   add_divider(hero, metrics, inner_w);

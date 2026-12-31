@@ -26,7 +26,7 @@
 #
 
 # ---------------------------------------------------------------------------
-# Gugu-YARP 2.0.5 / V4.1 unified TB322FC init sequence:
+# Gugu-YARP 2.0.6 / V4.1 unified TB322FC init sequence:
 #
 # 1) mkbootfs forces 0644 on ramdisk files not in fs_config tables; restore
 #    0755 exec bits in early-init so init/scripts never hit EACCES.
@@ -172,15 +172,13 @@ on fs
     chown system system /dev/dma_heap/qcom,secure-pixel
     chown system system /dev/dma_heap/qcom,secure-non-pixel
     chown system system /dev/dma_heap/qcom,sp-hlos
-    # Optional fast-path SPU modules (harmless no-op on mismatched/6.18 kernels;
-    # TWRP kernel_module_loader loads the kernel-matching modules from /vendor_dlkm).
-    insmod /vendor/etc/spu_modules/spss_utils.ko
-    insmod /vendor/etc/spu_modules/spcom.ko
-    # Start boot-control HAL & non-blocking async ADSP right in on-fs!
+    # NOTE: Do NOT hard-insmod bundled 6.6.89 spss_utils.ko/spcom.ko or start ADSP in `on fs`!
+    # TWRP KernelModuleLoader (+ fox_spu_bringup.sh /tmp/fox-dlkm fallback) loads the exact
+    # kernel-matched SPU modules from active-slot /vendor_dlkm, and gugu_adsp_bringup starts
+    # cleanly AFTER twrp.spu.ready=true so ADSP PIL never competes with SPU/ueventd/GLINK!
     # CRITICAL: recovery Process_Fstab() queries IBootControl/default BEFORE
-    # twrp.modules.loaded=true fires; delaying vendor.boot-qti deadlocks boot!
+    # twrp.modules.loaded=true fires; keep vendor.boot-qti started here.
     start vendor.boot-qti
-    start gugu_adsp_bringup
     mkdir /data/local 0777 root root
     mkdir /data/local/tmp 0777 root root
     setprop twrp.module.handler_done true
@@ -197,14 +195,20 @@ on fs
 on property:twrp.spu.requested=1
     start fox_spu_bringup
 
-on property:twrp.modules.loaded=true
+# Defer ADSP bring-up until AFTER SPU bring-up completes so ADSP PIL/ueventd/GLINK never
+# competes with SPU decryption, while still enabling battery % and MM8013 fuse check in <0.8s!
+on property:twrp.spu.ready=true
     start gugu_adsp_bringup
+
+on property:twrp.spu.failed=true
+    start gugu_adsp_bringup
+
+on property:twrp.modules.loaded=true
     start vendor.qti.vibrator
     start vendor.health-default
     start vendor.boot-qti
-    # NOTE: Do NOT start gugu_wifi_bringup here! Loading 22 WLAN/IPA/CNSS2 modules and
-    # triggering cnss-peach/fs_ready right when DecryptData starts fox_spu_bringup races
-    # ueventd/GLINK/vendor_dlkm and can cause intermittent SPU decryption stalls.
+    # NOTE: Do NOT start gugu_wifi_bringup or gugu_adsp_bringup here! Keeping module-loaded
+    # free of WLAN/ADSP PIL activity ensures SPU decryption gets uncontested ueventd/GLINK/TZ.
     # Wi-Fi hardware bring-up runs cleanly on-demand in twrp_wifi_backend.cpp instead.
 
 on property:vendor.sys.listeners.registered=true

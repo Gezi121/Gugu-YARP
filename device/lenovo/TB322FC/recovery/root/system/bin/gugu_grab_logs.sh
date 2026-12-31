@@ -42,7 +42,7 @@ ls -la /dev/block/by-name > "$STAGE/system/by_name.txt" 2>/dev/null || true
 logcat -d -b all > "$STAGE/system/logcat_all.txt" 2>/dev/null || true
 
 # 3. Recovery & SPU decryption logs
-for rf in /tmp/recovery.log /tmp/last.log /tmp/fox_spu.log /cache/recovery/last_log /cache/recovery/last_kmsg /cache/recovery/last_install; do
+for rf in /tmp/recovery.log /tmp/last.log /tmp/fox_spu.log /tmp/fox_spdaemon.current /tmp/fox_spu_hals /tmp/fox_spu_interfaces /tmp/gugu_adsp_bringup.log /tmp/gugu_wifi_bringup.log /cache/recovery/last_log /cache/recovery/last_kmsg /cache/recovery/last_install; do
     [ -f "$rf" ] && cp -f "$rf" "$STAGE/recovery/$(basename "$rf")" 2>/dev/null || true
 done
 

@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Requested by DecryptData AFTER module loading and startup mount cleanup.
 # Never restart recovery, clear logcat, or create/replace encryption keys.
-# Unified V4.1 + Gugu-YARP 2.0.5 universal decryption engine for TB322FC
+# Unified V4.1 + Gugu-YARP 2.0.6 universal decryption engine for TB322FC
 # (ZUXOS & ColorOS, A16 & A17, Linux 6.6 & 6.18, Slot A & B, SPU & TEE Gatekeeper).
 
 LOG=/tmp/fox_spu.log
@@ -136,17 +136,10 @@ done
 chmod 0660 /dev/qseecom /dev/smcinvoke 2>/dev/null || true
 chown 1000:3031 /dev/qseecom /dev/smcinvoke 2>/dev/null || true
 
-# Optional fast-path: if spcom/spss_utils aren't loaded yet, try bundled/dlkm modules safely.
-# If still missing (e.g. kernel_module_loader skipped /vendor_dlkm), temporarily mount active-slot
-# vendor_dlkm read-only to /tmp/fox-dlkm, insmod exact SPU dependency chain, and unmount cleanly.
-if [ ! -c /dev/spcom ] || [ ! -c /dev/sp_kernel ]; then
-    for mdir in /vendor/etc/spu_modules /vendor_dlkm/lib/modules /vendor/lib/modules; do
-        for ko in qcom_ipc_logging.ko rproc_qcom_common.ko qcom_spss.ko spss_utils.ko spcom.ko; do
-            [ -f "$mdir/$ko" ] && insmod "$mdir/$ko" 2>/dev/null || true
-        done
-        [ -c /dev/spcom ] && [ -c /dev/sp_kernel ] && break
-    done
-fi
+# Load exact kernel-matched SPU modules if /dev/spcom or /dev/sp_kernel is still missing.
+# Prefer active-slot /vendor_dlkm (temporarily mounted read-only to /tmp/fox-dlkm and unmounted
+# immediately!) BEFORE falling back to bundled /vendor/etc/spu_modules so we never load a
+# mismatched kernel module on non-6.6.89 ROMs.
 if [ ! -c /dev/spcom ] || [ ! -c /dev/sp_kernel ]; then
     dlkm_mp=/tmp/fox-dlkm
     mkdir -p "$dlkm_mp" 2>/dev/null || true
@@ -155,7 +148,7 @@ if [ ! -c /dev/spcom ] || [ ! -c /dev/sp_kernel ]; then
         if mount -o ro "$ddev" "$dlkm_mp" 2>/dev/null || \
            mount -t erofs -o ro "$ddev" "$dlkm_mp" 2>/dev/null || \
            mount -t ext4 -o ro "$ddev" "$dlkm_mp" 2>/dev/null; then
-            log "Fallback: temporarily mounted $ddev -> $dlkm_mp to load matching SPU modules"
+            log "Fallback: temporarily mounted $ddev -> $dlkm_mp to load kernel-matched SPU modules"
             for ko in qcom_ipc_logging.ko rproc_qcom_common.ko qcom_spss.ko spss_utils.ko spcom.ko; do
                 [ -f "$dlkm_mp/lib/modules/$ko" ] && insmod "$dlkm_mp/lib/modules/$ko" 2>/dev/null || true
             done
@@ -164,6 +157,14 @@ if [ ! -c /dev/spcom ] || [ ! -c /dev/sp_kernel ]; then
         fi
     done
     rmdir "$dlkm_mp" 2>/dev/null || true
+fi
+if [ ! -c /dev/spcom ] || [ ! -c /dev/sp_kernel ]; then
+    for mdir in /vendor_dlkm/lib/modules /vendor/lib/modules /vendor/etc/spu_modules; do
+        for ko in qcom_ipc_logging.ko rproc_qcom_common.ko qcom_spss.ko spss_utils.ko spcom.ko; do
+            [ -f "$mdir/$ko" ] && insmod "$mdir/$ko" 2>/dev/null || true
+        done
+        [ -c /dev/spcom ] && [ -c /dev/sp_kernel ] && break
+    done
 fi
 
 stage "SPU: waiting for kernel channels"
@@ -180,9 +181,47 @@ setprop crypto.ready 0
 /system/bin/sh /system/bin/fox_crypto_select.sh || fail "SPU: crypto backend selection failed"
 /system/bin/sh /vendor/bin/prepdecrypt.sh || fail "SPU: KeyMint properties unavailable"
 [ "$(getprop crypto.ready)" = 1 ] || fail "SPU: KeyMint property preparation incomplete"
-start_svc vendor.qseecomd
-start_svc vendor.minkdaemon
-start_svc vendor.sec_nvm
+# Stop any premature keystore2 launched by system/etc/init/keystore2.rc `on late-init`
+# (which starts at ~0.5s BEFORE any KeyMint/StrongBox/Gatekeeper/Weaver HAL exists and would
+# otherwise make `ctl.start keystore2` a no-op with stale/incomplete SharedSecret state!).
+ks_state=$(getprop init.svc.keystore2)
+if [ "$ks_state" = running ] || [ "$ks_state" = restarting ]; then
+    log "Stopping premature late-init keystore2 ($ks_state) so it boots fresh after all SPU/TEE HALs"
+    setprop ctl.stop keystore2
+    end=$(($(uptime_s) + 8))
+    while [ "$(getprop init.svc.keystore2)" != stopped ] && [ -n "$(getprop init.svc.keystore2)" ]; do
+        [ "$(uptime_s)" -ge "$end" ] && break
+        sleep 0.2
+    done
+fi
+
+# Strict Qualcomm TZ -> MINK -> NVM -> SPU handshake ordering:
+# 1) qseecomd registers TZ RPMB/GPFS/SSD listeners and sets vendor.sys.listeners.registered=true
+start_svc vendor.qseecomd 10
+end=$(($(uptime_s) + 10))
+while [ "$(getprop vendor.sys.listeners.registered)" != true ]; do
+    [ "$(uptime_s)" -ge "$end" ] && {
+        log "WARN: vendor.sys.listeners.registered not true after 10s; continuing"
+        break
+    }
+    sleep 0.1
+done
+log "qseecomd listeners=$(getprop vendor.sys.listeners.registered)"
+
+# 2) hlosminkdaemon exposes /dev/socket/hlos_mink_opener for TZ/SPU MINK IPC
+start_svc vendor.minkdaemon 10
+end=$(($(uptime_s) + 5))
+while [ ! -S /dev/socket/hlos_mink_opener ]; do
+    [ "$(uptime_s)" -ge "$end" ] && {
+        log "WARN: /dev/socket/hlos_mink_opener not visible after 5s; continuing"
+        break
+    }
+    sleep 0.1
+done
+
+# 3) sec_nvm initializes /persist/secnvm & /mnt/vendor/spunvm and signals nvm_ready to spdaemon
+start_svc vendor.sec_nvm 10
+sleep 0.6
 
 # Snapshot only this daemon PID's logs, from all buffers. No logcat -c:
 # older success messages cannot satisfy a new process, and evidence survives.
@@ -191,7 +230,7 @@ ok=0
 macchiato_rejected=0
 attempt=1
 while [ "$attempt" -le 2 ]; do
-    start_svc vendor.spdaemon
+    start_svc vendor.spdaemon 10
     end=$(($(uptime_s) + 35))
     reject_deadline=0
     while [ "$(uptime_s)" -lt "$end" ]; do
@@ -202,23 +241,25 @@ while [ "$attempt" -le 2 ]; do
                 ok=1
                 break
             fi
-            if grep -qF 'going to sleep for a day' /tmp/fox_spdaemon.current; then
-                break
-            fi
-            # V4.1 + grace settle: 当 SP 里已经有 macchiato 时，加载请求会以 -11 (EAGAIN) 应答。
-            # 这不等价于失败；但不要立刻 break，给 spdaemon 最多 4 秒把其余 SP App（sp_keymaster /
-            # cryptoapp / weaver）加载或判定完毕进入 idle，再继续启动 HAL 并由 Binder 校验拍板！
-            if grep -qF 'Loading SP App [macchiato] failed' /tmp/fox_spdaemon.current; then
+            # CRITICAL ORDERING: Check resident SP App (-11 / status 20 / already loaded) BEFORE
+            # checking `going to sleep for a day`! On warm reboot from Android, spdaemon often
+            # logs BOTH within <0.2s; checking sleep first would miss macchiato_rejected=1 and
+            # abort the whole HAL bring-up!
+            if grep -qE 'Loading SP App \[[^]]+\] failed\. ret \[(-11|20)\]|Loading SP App \[macchiato\] failed|SP App \[[^]]+\] already loaded' /tmp/fox_spdaemon.current; then
                 if [ "$macchiato_rejected" = 0 ]; then
                     macchiato_rejected=1
                     reject_deadline=$(($(uptime_s) + 4))
-                    log "SPU: macchiato returned -11 (already resident); waiting up to 4s for remaining SP apps to settle"
-                elif [ "$(uptime_s)" -ge "$reject_deadline" ]; then
-                    break
+                    log "SPU: resident SP app detected (-11/20/already loaded); waiting for spdaemon idle or up to 4s"
                 fi
             fi
+            if grep -qE 'going to sleep for a day|Go to sleep , nothing to do now' /tmp/fox_spdaemon.current; then
+                break
+            fi
+            if [ "$macchiato_rejected" = 1 ] && [ "$(uptime_s)" -ge "$reject_deadline" ]; then
+                break
+            fi
         fi
-        sleep 1.5
+        sleep 0.25
     done
     cat /tmp/fox_spdaemon.current 2>/dev/null
     [ "$ok" = 1 ] && break
@@ -235,7 +276,7 @@ if [ "$ok" = 1 ]; then
     setprop twrp.spu.macchiato loaded
 elif [ "$macchiato_rejected" = 1 ]; then
     setprop twrp.spu.macchiato rejected
-    log "SPU: macchiato load answered -11; assuming it is already resident, continuing"
+    log "SPU: resident SP app answered -11/already loaded; continuing to HAL + Binder ping verification"
 else
     setprop twrp.spu.macchiato missing
     fail "SPU: secure applications did not load (see fox_spu.log)"
@@ -249,12 +290,12 @@ case "$(getprop twrp.crypto.gatekeeper.selected)" in
 esac
 [ "$(getprop init.svc."$other_gatekeeper")" != running ] \
     || fail "SPU: another Gatekeeper is already registered; reboot before switching"
-# Step A: Start the 4 hardware HALs FIRST and wait for all 6 HAL AIDL binders to publish
-# BEFORE starting keystore2 — eliminates the cold-boot keystore2 <-> KeyMint/StrongBox race!
+# Step A: Start the 4 hardware HALs FIRST and wait for all 6 HAL AIDL binders to publish AND
+# answer AIBinder_ping() BEFORE starting keystore2 fresh!
 for svc in vendor.keymint-spu-qti "$gatekeeper" vendor.spu_weaver vendor.keymint-qti; do
     start_svc "$svc" 10
 done
-end=$(($(uptime_s) + 20))
+end=$(($(uptime_s) + 25))
 while ! /system/bin/fox_spu_check --hals > /tmp/fox_spu_hals 2>&1; do
     [ "$(uptime_s)" -ge "$end" ] && {
         cat /tmp/fox_spu_hals
@@ -262,13 +303,26 @@ while ! /system/bin/fox_spu_check --hals > /tmp/fox_spu_hals 2>&1; do
     }
     sleep 0.25
 done
-# Step B: Now start keystore2 with all 6 HALs already live in servicemanager!
+log "All 6 SPU/TEE hardware HAL binders live & responding to ping"
+
+# Step B: Start a FRESH keystore2 now that every KeyMint/StrongBox/SharedSecret/Gatekeeper HAL is live!
 start_svc keystore2 10
-# Verify all 7 AIDL interfaces pass TWICE 0.5s apart so a transient crash-right-after-register
-# is never mistaken for a stable decryption stack.
+# Verify all 9 AIDL interfaces (6 HALs + keystore2 + authorization + maintenance) pass ping TWICE
+# 0.5s apart AND wait up to 4s for keystore2 SharedSecret negotiation to conclude cleanly.
 end=$(($(uptime_s) + 35))
 while true; do
     if /system/bin/fox_spu_check > /tmp/fox_spu_interfaces 2>&1; then
+        ks_pid=$(pidof keystore2)
+        if [ -n "$ks_pid" ]; then
+            ss_end=$(($(uptime_s) + 4))
+            while [ "$(uptime_s)" -lt "$ss_end" ]; do
+                if logcat -b all -d --pid="$ks_pid" 2>/dev/null | grep -qF 'Shared secret negotiation concluded successfully'; then
+                    log "keystore2 SharedSecret negotiation confirmed"
+                    break
+                fi
+                sleep 0.2
+            done
+        fi
         sleep 0.5
         if /system/bin/fox_spu_check > /tmp/fox_spu_interfaces 2>&1; then
             break
